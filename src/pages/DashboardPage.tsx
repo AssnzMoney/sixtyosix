@@ -2060,9 +2060,9 @@ ANTHROPIC_MODEL=${guideModel}`
                   ["orca", "Orca", "Vários agentes · todos os modelos", "orca"],
                   ["desktop", "Claude Desktop", "Aplicativo · todos os modelos", "claude"],
                   ["codex", "Codex", "Terminal e desktop", "openai"],
-                  ["cline", "Cline", "VS Code · Argon 4", "vscode"],
-                  ["opencode", "OpenCode", "Terminal · Argon 4", "gemini"],
-                  ["pi", "pi", "Terminal · Argon 4", "pi"],
+                  ["cline", "Cline", "VS Code · Argon 4 e linha Gemini 4", "vscode"],
+                  ["opencode", "OpenCode", "Terminal · Argon 4 e linha Gemini 4", "gemini"],
+                  ["pi", "pi", "Terminal · Argon 4 e linha Gemini 4", "pi"],
                   ["video", "Vídeo (Veo)", "API · Pro, 10 por mês", "gemini"],
                 ].map(([id, title, desc, icon]) => (
                   <button
@@ -2409,8 +2409,7 @@ sudo apt update && sudo apt install claude-desktop`}
                       </GuideStep>
                       <GuideStep number="03" title="Salve e teste">
                         <p>
-                          Salve, abra uma tarefa nova no Cline e mande uma mensagem curta. Se aparecer que o modelo não foi
-                          encontrado, confira se o Model ID está exatamente <code>argon-4</code>. Se a chave for recusada, cole a
+                          Salve, abra uma tarefa nova no Cline e mande uma mensagem curta. Você pode usar <code>argon-4</code> ou qualquer outro modelo da <strong>linha 4 do Gemini</strong> liberado no seu plano Pro/Enterprise. Se a chave for recusada, cole a
                           chave completa, sem espaços.
                         </p>
                       </GuideStep>
@@ -2434,9 +2433,9 @@ sudo apt update && sudo apt install claude-desktop`}
                         </p>
                         <CodeBlock code={opencodeConfig} copy={copy} label="opencode.json" />
                       </GuideStep>
-                      <GuideStep number="03" title="Abra o OpenCode e use o Argon 4">
+                      <GuideStep number="03" title="Abra o OpenCode e use o Argon 4 e a linha Gemini 4">
                         <p>
-                          Na pasta do seu projeto, rode <code>opencode</code>. O Argon 4 já abre como modelo padrão; para trocar,
+                          Na pasta do seu projeto, rode <code>opencode</code>. O Argon 4 já abre como modelo padrão (e todos os modelos da linha 4 do Gemini funcionam na mesma chave); para trocar,
                           use o comando <code>/models</code> e escolha SixtySix · Argon 4.
                         </p>
                       </GuideStep>

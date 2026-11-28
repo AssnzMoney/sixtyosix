@@ -46,7 +46,7 @@ const features = [
 const faqs = [
   [
     'Como funciona o acesso da SixtySix?',
-    'A SixtySix fornece uma conexão dedicada e de alta velocidade para desenvolvedores utilizarem os modelos líderes (Claude Opus 5.5 para Claude Code, GPT Astra 6 e Argon 4) no terminal (Claude Code), no VS Code, no Codex, no Cline e no OpenCode, com preço fixo em Reais pago via Pix, sem IOF e sem rateio.',
+    'A SixtySix fornece uma conexão dedicada e de alta velocidade para desenvolvedores utilizarem os modelos líderes (Claude Opus 5.5 para Claude Code, GPT Astra 6 e toda a linha 4 do Gemini, incluindo Argon 4) no terminal (Claude Code), no VS Code, no Codex, no Cline e no OpenCode, com preço fixo em Reais pago via Pix, sem IOF e sem rateio.',
   ],
   [
     'Como funciona o teste grátis de 3 horas?',
@@ -323,9 +323,9 @@ export default function App() {
                   </Link>
                   <Link to="/#planos" className="nav-mobile-item" onClick={() => setMobileMenuOpen(false)}>
                     <div className="nav-mobile-item-head">
-                      <strong>Argon 4 (Gemini)</strong>
+                      <strong>Linha Gemini 4 (Argon 4 e todos da linha 4)</strong>
                     </div>
-                    <small>Para Cline e OpenCode, no plano Pro</small>
+                    <small>Todos os modelos da linha 4 do Gemini no plano Pro</small>
                   </Link>
                 </div>
 
@@ -408,8 +408,8 @@ export default function App() {
                     <span>Velocidade ultra-rápida e inteligência multimodal.</span>
                   </Link>
                   <Link to="/#planos" className="mega-menu-item" onClick={() => setMegaMenuOpen(false)}>
-                    <strong>Argon 4 (Gemini)</strong>
-                    <span>Para Cline e OpenCode, no plano Pro.</span>
+                    <strong>Linha Gemini 4 (Argon 4 e todos da linha 4)</strong>
+                    <span>Todos os modelos da linha 4 do Gemini para Cline, OpenCode e API.</span>
                   </Link>
                   <a href="#recursos" className="mega-menu-item" onClick={() => setMegaMenuOpen(false)}>
                     <strong>Conexão Direta Oficial</strong>
@@ -1128,7 +1128,7 @@ export default function App() {
               <li><Check /> <span><strong>Direito a Teste Grátis</strong> antes de assinar</span></li>
               <li><Check /> <span><strong>Todos os modelos</strong> liberados + <strong>Acesso à API</strong></span></li>
               <li><Check /> <span><strong>Limite de 3 IPs</strong> simultâneos</span></li>
-              <li><Check /> <span><strong>Claude Opus 5.5 para Claude Code</strong>, <strong>GPT Astra 6</strong> e <strong>Argon 4</strong></span></li>
+              <li><Check /> <span><strong>Claude Opus 5.5 para Claude Code</strong>, <strong>GPT Astra 6</strong> e <strong>toda a linha 4 do Gemini (Argon 4 e mais)</strong></span></li>
               <li><Check /> <span><strong>Geração de imagens</strong> com <strong>Gemini 3 Pro</strong> e outros modelos</span></li>
               <li><Check /> <span><strong>Vídeos com Veo 3.1</strong> (10 por mês, até 8 segundos cada)</span></li>
               <li><Check /> <span><strong>Uso 100% Ilimitado</strong> (sem travas diárias)</span></li>
@@ -1168,7 +1168,7 @@ export default function App() {
               <li><Check /> <span><strong>Limite de 10 IPs</strong> simultâneos</span></li>
               <li><Check /> <span><strong>100 requisições por minuto</strong> (alta vazão)</span></li>
               <li><Check /> <span><strong>Suporte 24 horas</strong> prioritário</span></li>
-              <li><Check /> <span><strong>Claude Opus 5.5</strong>, <strong>GPT Astra 6</strong>, <strong>Argon 4</strong>, Imagens e Vídeos</span></li>
+              <li><Check /> <span><strong>Claude Opus 5.5</strong>, <strong>GPT Astra 6</strong>, <strong>toda a linha 4 do Gemini (Argon 4+)</strong>, Imagens e Vídeos</span></li>
               <li><Check /> <span><strong>Uso 100% Ilimitado</strong> para equipes e operação pesada</span></li>
               <li><Check /> <span><strong>Cobrança fixa em Reais</strong> sem IOF via Pix</span></li>
             </ul>
@@ -1280,7 +1280,7 @@ export default function App() {
             <ul className="footer-link-list">
               <li><Link to="/claude-code">Claude Opus 5.5 para Claude Code</Link></li>
               <li><Link to="/astra-6">GPT Astra 6</Link></li>
-              <li><Link to="/#planos">Argon 4</Link></li>
+              <li><Link to="/#planos">Linha Gemini 4 (Argon 4 e todos da linha 4)</Link></li>
               <li><Link to="/#planos">Imagens com Gemini 3 Pro e outros</Link></li>
               <li><Link to="/#planos">Vídeos com Veo 3.1</Link></li>
             </ul>

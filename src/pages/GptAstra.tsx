@@ -200,9 +200,9 @@ export default function GptAstraPage() {
                   </Link>
                   <Link to="/#planos" className="nav-mobile-item" onClick={() => setMobileMenuOpen(false)}>
                     <div className="nav-mobile-item-head">
-                      <strong>Argon 4 (Gemini)</strong>
+                      <strong>Linha Gemini 4 (Argon 4 e todos da linha 4)</strong>
                     </div>
-                    <small>Para Cline e OpenCode, no plano Pro</small>
+                    <small>Todos os modelos da linha 4 do Gemini no plano Pro</small>
                   </Link>
                   <Link
                     to="/"
@@ -301,8 +301,8 @@ export default function GptAstraPage() {
                     <span>Raciocínio profundo e código de alta complexidade.</span>
                   </Link>
                   <Link to="/#planos" className="mega-menu-item" onClick={() => setMegaMenuOpen(false)}>
-                    <strong>Argon 4 (Gemini)</strong>
-                    <span>Para Cline e OpenCode, no plano Pro.</span>
+                    <strong>Linha Gemini 4 (Argon 4 e todos da linha 4)</strong>
+                    <span>Todos os modelos da linha 4 do Gemini para Cline, OpenCode e API.</span>
                   </Link>
                   <a href="/#recursos" className="mega-menu-item" onClick={() => setMegaMenuOpen(false)}>
                     <strong>Conexão pelo Gateway</strong>
@@ -965,7 +965,7 @@ model_catalog_url = "https://www.sixtysix.online/api/codex/models"`}</pre></div>
             <ul className="plan-features">
               <li><Check /> <span><strong>Direito a Teste Grátis</strong> antes de assinar</span></li>
               <li><Check /> <span><strong>Acesso à API</strong> incluso</span></li>
-              <li><Check /> <span><strong>Claude Opus 5.5 para Claude Code</strong>, <strong>GPT Astra 6</strong> e <strong>Argon 4</strong></span></li>
+              <li><Check /> <span><strong>Claude Opus 5.5 para Claude Code</strong>, <strong>GPT Astra 6</strong> e <strong>toda a linha 4 do Gemini (Argon 4 e mais)</strong></span></li>
               <li><Check /> <span><strong>Geração de imagens</strong> com <strong>Gemini 3 Pro</strong> e outros modelos</span></li>
               <li><Check /> <span><strong>Uso conforme cotas</strong> (sem travas diárias)</span></li>
               <li><Check /> <span><strong>Zero Rateio</strong> (chave oficial e segura)</span></li>
@@ -1092,7 +1092,7 @@ model_catalog_url = "https://www.sixtysix.online/api/codex/models"`}</pre></div>
             <ul className="footer-link-list">
               <li><Link to="/astra-6" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>GPT Astra 6</Link></li>
               <li><Link to="/claude-code">Claude Opus 5.5 para Claude Code</Link></li>
-              <li><Link to="/#planos">Argon 4</Link></li>
+              <li><Link to="/#planos">Linha Gemini 4 (Argon 4 e todos da linha 4)</Link></li>
               <li><Link to="/#planos">Imagens com Gemini 3 Pro e outros</Link></li>
               <li><Link to="/#planos">Vídeos com Veo 3.1</Link></li>
             </ul>

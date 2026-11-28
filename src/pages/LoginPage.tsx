@@ -416,7 +416,7 @@ export default function LoginPage() {
                       <span className="showcase-green">zero rateio de chave</span>
                     </h2>
                     <p className="showcase-sub">
-                      Claude Opus 5.5 para Claude Code, GPT Astra 6 e Argon 4 com estabilidade de 99.9% e sem surpresas na fatura em Dólar.
+                      Claude Opus 5.5 para Claude Code, GPT Astra 6 e toda a linha 4 do Gemini (Argon 4 e mais) com estabilidade de 99.9% e sem surpresas na fatura em Dólar.
                     </p>
                   </motion.div>
                 )}
