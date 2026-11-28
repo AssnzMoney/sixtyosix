@@ -369,7 +369,7 @@ export function createAdminActions(env=process.env,request:typeof fetch=fetch){
    const code=typeof body.plan==='string'&&Object.prototype.hasOwnProperty.call(billingPlans,body.plan)?body.plan as keyof typeof billingPlans:null
    if(!code)throw new AccountError(400,'Escolha um plano válido.')
    const target=billingPlans[code]
-   const nextAmount=target.amount
+   const nextAmount=target.existingAmount??target.amount
    const rest=async<T>(path:string,params:Record<string,string>,patch?:Row):Promise<T>=>{
     const response=await request(`${config.url}/rest/v1/${path}?${new URLSearchParams(params)}`,patch?{method:'PATCH',headers:{...headers,Prefer:'return=representation'},body:JSON.stringify(patch),signal:AbortSignal.timeout(15000)}:{headers:serviceHeaders(config.secret),signal:AbortSignal.timeout(15000)})
     if(!response.ok)throw new AccountError(503,patch?'Não foi possível salvar. Atualize e tente de novo.':'Não foi possível ler a assinatura. Atualize e tente de novo.')
@@ -451,14 +451,16 @@ export function createAdminActions(env=process.env,request:typeof fetch=fetch){
     const activeSub=existing.find(s=>s.paid_until&&Date.parse(String(s.paid_until))>Date.now())||existing[0]
     if(activeSub){
      subId=String(activeSub.id)
-     await rest('billing_subscriptions',{id:`eq.${subId}`},{method:'PATCH',body:JSON.stringify({plan_code:code,amount_cents:target.amount,api_enabled:target.api,models:[...target.models],provider_status:'approved',paid_until:paidUntil,provider_updated_at:nowIso})})
+     const manualAmount=target.existingAmount??target.amount
+     await rest('billing_subscriptions',{id:`eq.${subId}`},{method:'PATCH',body:JSON.stringify({plan_code:code,amount_cents:manualAmount,api_enabled:target.api,models:[...target.models],provider_status:'approved',paid_until:paidUntil,provider_updated_at:nowIso})})
     }else{
-     const created=(await rest<Row[]>('billing_subscriptions',{},{method:'POST',body:JSON.stringify({user_id:userId,plan_code:code,amount_cents:target.amount,api_enabled:target.api,models:[...target.models],billing_mode:'pix',provider_status:'approved',paid_until:paidUntil,provider_updated_at:nowIso})}))[0]
+     const manualAmount=target.existingAmount??target.amount
+     const created=(await rest<Row[]>('billing_subscriptions',{},{method:'POST',body:JSON.stringify({user_id:userId,plan_code:code,amount_cents:manualAmount,api_enabled:target.api,models:[...target.models],billing_mode:'pix',provider_status:'approved',paid_until:paidUntil,provider_updated_at:nowIso})}))[0]
      if(!created?.id)throw new AccountError(503,'Não foi possível criar a assinatura.')
      subId=String(created.id)
     }
     const payId=`manual-${subId}-${Date.now()}`
-    await rest('billing_payments',{},{method:'POST',body:JSON.stringify({id:payId,subscription_id:subId,invoice_id:payId,status:'approved',amount_cents:target.amount,currency:'BRL',live_mode:true,period_start:nowIso,period_end:paidUntil,approved_at:nowIso,provider_updated_at:nowIso})}).catch(()=>undefined)
+    await rest('billing_payments',{},{method:'POST',body:JSON.stringify({id:payId,subscription_id:subId,invoice_id:payId,status:'approved',amount_cents:target.existingAmount??target.amount,currency:'BRL',live_mode:true,period_start:nowIso,period_end:paidUntil,approved_at:nowIso,provider_updated_at:nowIso})}).catch(()=>undefined)
    }
    const router=await loadRouter(env,request).catch(()=>null)
    const models=router?canonicalModels(router,withPlanModels(target.models,router.proAliases)):[...target.models]

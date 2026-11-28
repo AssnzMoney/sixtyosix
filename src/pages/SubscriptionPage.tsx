@@ -305,10 +305,15 @@ export default function SubscriptionPage() {
                 Continuar pagamento
               </a>
             )}
-            {chosen.active && chosen.mode === 'pix' && chosen.checkoutUrl && (
-              <a href={chosen.checkoutUrl} className="six-trial-secondary">
+            {chosen.active && chosen.mode === 'pix' && (
+              <Link to={`/comprar/${chosen.plan}`} className="six-trial-secondary">
                 Renovar mais 30 dias com Pix
-              </a>
+              </Link>
+            )}
+            {!chosen.active && chosen.expires && chosen.mode === 'pix' && (
+              <Link to={`/comprar/${chosen.plan}`} className="six-trial-primary">
+                Renovar plano com Pix
+              </Link>
             )}
             <button disabled={busy} className="six-trial-secondary" onClick={() => void update('sync')}>
               <RefreshCw size={16} /> {busy ? 'Conferindo…' : 'Atualizar pagamento'}

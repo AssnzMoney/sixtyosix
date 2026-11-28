@@ -174,3 +174,27 @@ test('conferir Pix: tentativa antiga que não confere não esconde o Pix novo ap
   assert.deepEqual(applied,['2'])
  }finally{console.error=errors}
 })
+test('renovação de cliente atual: status mostra preço garantido de cliente atual (R$ 249,90 no Pro, R$ 179,90 no Starter, R$ 194,99 no Starter + API, R$ 549,90 no Enterprise) e gera Pix no valor de cliente atual',async()=>{
+ let mpAmount=0
+ const existingPro={...item,billing_mode:'pix',provider_id:'pref-old',plan_code:'pro',amount_cents:31990,paid_until:'2026-12-01T00:00:00Z',provider_status:'approved',entitled:true}
+ const renewalRow={...item,id:'44444444-4444-4444-8444-444444444444',billing_mode:'pix',provider_id:null,checkout_url:null,plan_code:'pro',amount_cents:24990,paid_until:null,provider_status:'pending'}
+ const request=async(input:string|URL|Request,init?:RequestInit)=>{
+  const url=new URL(String(input)),body=init?.body?JSON.parse(String(init.body)):undefined
+  if(url.pathname==='/auth/v1/user')return Response.json({id:uid,email:'owner@example.com',email_confirmed_at:'2026-01-01'})
+  if(url.pathname==='/users/me')return Response.json({id:99})
+  if(url.pathname.endsWith('/billing_subscription_state'))return Response.json([existingPro])
+  if(url.pathname.endsWith('/billing_key_access')||url.pathname.endsWith('/billing_payments')||url.pathname.endsWith('/gateway_clients'))return Response.json([])
+  if(url.pathname.endsWith('/rpc/billing_begin_pix'))return Response.json(renewalRow)
+  if(url.pathname==='/checkout/preferences'){mpAmount=body.items[0].unit_price;return Response.json({id:'pref-renew',collector_id:99,external_reference:renewalRow.id,init_point:'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-renew'})}
+  if(url.pathname.includes('/rpc/'))return Response.json(true)
+  return Response.json([])
+ }
+ const service=createBillingService({...env,SIXTYSIX_AUTO_KEYS:'0'},request as typeof fetch)
+ const st=await service.execute('status','Bearer token') as {existingClient?:boolean;subscriptions:Array<{amount:number;checkoutUrl:string|null}>}
+ assert.equal(st.existingClient,true,'reconhece como cliente atual')
+ assert.equal(st.subscriptions[0].amount,249.9,'exibe o valor de renovação de cliente atual (R$ 249,90 no Pro)')
+ assert.equal(st.subscriptions[0].checkoutUrl,null,'não reaproveita checkout_url antigo de 1ª compra')
+ const checkout=await service.execute('checkout','Bearer token',{plan:'pro',method:'pix',payerEmail:'owner@example.com'}) as {id:string;url:string}
+ assert.equal(checkout.url,'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-renew')
+ assert.equal(mpAmount,249.9,'cria preferência no Mercado Pago com preço de cliente atual (R$ 249,90)')
+})

@@ -112,10 +112,11 @@ const CLAUDE_TOOL_MODELS: [string, string][] = [
 const ALL_MODELS = "Todos os modelos"
 const supportLink = (message: string) => supportWhatsappLink(message)
 
-// Planos e preços como publicados na página inicial (#planos). A contratação é feita pelo WhatsApp.
+// Planos e preços como publicados na página inicial (#planos). Na renovação/painel de clientes atuais, mostra o preço garantido.
 const PLANS: Array<{
   name: string
   price: string
+  existingPrice: string
   period: string
   desc: string
   note: string
@@ -127,8 +128,9 @@ const PLANS: Array<{
   {
     name: "Starter",
     price: "249,90",
+    existingPrice: "179,90",
     period: "/mês",
-    desc: "Acesso ao GPT Astra 6 pelo site da SixtySix (ou + API por R$ 264,90/mês).",
+    desc: "Acesso ao GPT Astra 6 pelo site da SixtySix (ou + API).",
     note: "Chave de API opcional (+ R$ 15)",
     cta: "Contratar o Starter",
     message: "Olá! Quero contratar o plano Starter da SixtySix.",
@@ -138,6 +140,7 @@ const PLANS: Array<{
   {
     name: "Pro",
     price: "319,90",
+    existingPrice: "249,90",
     period: "/mês",
     desc: "Todos os modelos liberados, API inclusa, direito a teste grátis e limite de 3 IPs.",
     note: "Direito a Teste Grátis · Limite de 3 IPs",
@@ -149,6 +152,7 @@ const PLANS: Array<{
   {
     name: "Enterprise",
     price: "609,90",
+    existingPrice: "549,90",
     period: "/mês",
     desc: "Todos os modelos, limite de 10 IPs, 100 requisições/min e suporte 24h.",
     note: "10 IPs · 100 req/min · Suporte 24h",
@@ -2662,7 +2666,7 @@ sudo apt update && sudo apt install claude-desktop`}
                         <h3>{plan.name}</h3>
                         <div className="six-plan-card-price">
                           <span>R$</span>
-                          <strong>{plan.code === "dev" && devWithApi ? "264,90" : plan.price}</strong>
+                          <strong>{plan.code === "dev" && devWithApi ? (billing?.existingClient || subscription || (ownData?.keys?.length ?? 0) > 0 ? "194,99" : "264,90") : (billing?.existingClient || subscription || (ownData?.keys?.length ?? 0) > 0 ? plan.existingPrice : plan.price)}</strong>
                           <small>{plan.period}</small>
                         </div>
                         <p>{plan.desc}</p>
