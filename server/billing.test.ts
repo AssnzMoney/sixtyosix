@@ -198,3 +198,17 @@ test('renovação de cliente atual: status mostra preço garantido de cliente at
  assert.equal(checkout.url,'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-renew')
  assert.equal(mpAmount,249.9,'cria preferência no Mercado Pago com preço de cliente atual (R$ 249,90)')
 })
+test('renovação de quem já pagou o preço cheio (R$ 319,90): continua no preço cheio',async()=>{
+ const fullPro={...item,billing_mode:'pix',provider_id:'pref-full',plan_code:'pro',amount_cents:31990,paid_until:'2026-12-20T00:00:00Z',provider_status:'approved',entitled:true}
+ const request=async(input:string|URL|Request)=>{
+  const url=new URL(String(input))
+  if(url.pathname==='/auth/v1/user')return Response.json({id:uid,email:'owner@example.com',email_confirmed_at:'2026-01-01'})
+  if(url.pathname.endsWith('/rpc/billing_is_existing_client'))return Response.json(false)
+  if(url.pathname.endsWith('/billing_subscription_state'))return Response.json([fullPro])
+  if(url.pathname.includes('/rpc/'))return Response.json(true)
+  return Response.json([])
+ }
+ const st=await createBillingService({...env,SIXTYSIX_AUTO_KEYS:'0'},request as typeof fetch).execute('status','Bearer token') as {existingClient?:boolean;subscriptions:Array<{amount:number}>}
+ assert.equal(st.existingClient,false,'quem pagou o preço cheio não é cliente atual')
+ assert.equal(st.subscriptions[0].amount,319.9,'renovação continua em R$ 319,90')
+})

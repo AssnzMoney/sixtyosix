@@ -369,7 +369,6 @@ export function createAdminActions(env=process.env,request:typeof fetch=fetch){
    const code=typeof body.plan==='string'&&Object.prototype.hasOwnProperty.call(billingPlans,body.plan)?body.plan as keyof typeof billingPlans:null
    if(!code)throw new AccountError(400,'Escolha um plano válido.')
    const target=billingPlans[code]
-   const nextAmount=target.existingAmount??target.amount
    const rest=async<T>(path:string,params:Record<string,string>,patch?:Row):Promise<T>=>{
     const response=await request(`${config.url}/rest/v1/${path}?${new URLSearchParams(params)}`,patch?{method:'PATCH',headers:{...headers,Prefer:'return=representation'},body:JSON.stringify(patch),signal:AbortSignal.timeout(15000)}:{headers:serviceHeaders(config.secret),signal:AbortSignal.timeout(15000)})
     if(!response.ok)throw new AccountError(503,patch?'Não foi possível salvar. Atualize e tente de novo.':'Não foi possível ler a assinatura. Atualize e tente de novo.')
@@ -380,6 +379,9 @@ export function createAdminActions(env=process.env,request:typeof fetch=fetch){
    if(item.billing_mode!=='pix')throw new AccountError(409,'Esta assinatura é no cartão: o Mercado Pago continuaria cobrando o valor do plano antigo. Cancele e peça para o cliente assinar o plano certo.')
    if(!item.entitled||!item.paid_until||Date.parse(item.paid_until)<=Date.now())throw new AccountError(409,'Só dá para trocar o plano de uma assinatura paga e ativa.')
    if(item.plan_code===code)throw new AccountError(409,`Esta assinatura já é do plano ${target.name}.`)
+   // Preço de cliente atual só para quem pagou os valores antigos; quem pagou o preço cheio continua no cheio.
+   const existingClient=(await rpc<unknown>('billing_is_existing_client',{p_user_id:item.user_id}).catch(()=>false))===true
+   const nextAmount=existingClient?target.existingAmount:target.amount
    const changed=await rest<Row[]>('billing_subscriptions',{id:`eq.${item.id}`},{plan_code:code,api_enabled:target.api,models:[...target.models],amount_cents:nextAmount})
    if(!changed[0])throw new AccountError(404,'Assinatura não encontrada.')
    console.log('subscription-plan:',email,'trocou a assinatura',item.id,'de',item.plan_code,'para',code)
@@ -449,18 +451,19 @@ export function createAdminActions(env=process.env,request:typeof fetch=fetch){
     }
     const existing=await rest<Row[]>('billing_subscriptions',{user_id:`eq.${userId}`,billing_mode:'eq.pix',select:'id,paid_until,provider_status',order:'created_at.desc',limit:'5'})
     const activeSub=existing.find(s=>s.paid_until&&Date.parse(String(s.paid_until))>Date.now())||existing[0]
+    // Conferido antes de gravar: preço de cliente atual só para quem pagou os valores antigos.
+    const existingClient=(await rpc<unknown>('billing_is_existing_client',{p_user_id:userId}).catch(()=>false))===true
+    const manualAmount=existingClient?target.existingAmount:target.amount
     if(activeSub){
      subId=String(activeSub.id)
-     const manualAmount=target.existingAmount??target.amount
      await rest('billing_subscriptions',{id:`eq.${subId}`},{method:'PATCH',body:JSON.stringify({plan_code:code,amount_cents:manualAmount,api_enabled:target.api,models:[...target.models],provider_status:'approved',paid_until:paidUntil,provider_updated_at:nowIso})})
     }else{
-     const manualAmount=target.existingAmount??target.amount
      const created=(await rest<Row[]>('billing_subscriptions',{},{method:'POST',body:JSON.stringify({user_id:userId,plan_code:code,amount_cents:manualAmount,api_enabled:target.api,models:[...target.models],billing_mode:'pix',provider_status:'approved',paid_until:paidUntil,provider_updated_at:nowIso})}))[0]
      if(!created?.id)throw new AccountError(503,'Não foi possível criar a assinatura.')
      subId=String(created.id)
     }
     const payId=`manual-${subId}-${Date.now()}`
-    await rest('billing_payments',{},{method:'POST',body:JSON.stringify({id:payId,subscription_id:subId,invoice_id:payId,status:'approved',amount_cents:target.existingAmount??target.amount,currency:'BRL',live_mode:true,period_start:nowIso,period_end:paidUntil,approved_at:nowIso,provider_updated_at:nowIso})}).catch(()=>undefined)
+    await rest('billing_payments',{},{method:'POST',body:JSON.stringify({id:payId,subscription_id:subId,invoice_id:payId,status:'approved',amount_cents:manualAmount,currency:'BRL',live_mode:true,period_start:nowIso,period_end:paidUntil,approved_at:nowIso,provider_updated_at:nowIso})}).catch(()=>undefined)
    }
    const router=await loadRouter(env,request).catch(()=>null)
    const models=router?canonicalModels(router,withPlanModels(target.models,router.proAliases)):[...target.models]

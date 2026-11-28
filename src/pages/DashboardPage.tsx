@@ -2666,7 +2666,7 @@ sudo apt update && sudo apt install claude-desktop`}
                         <h3>{plan.name}</h3>
                         <div className="six-plan-card-price">
                           <span>R$</span>
-                          <strong>{plan.code === "dev" && devWithApi ? (billing?.existingClient || subscription || (ownData?.keys?.length ?? 0) > 0 ? "194,99" : "264,90") : (billing?.existingClient || subscription || (ownData?.keys?.length ?? 0) > 0 ? plan.existingPrice : plan.price)}</strong>
+                          <strong>{plan.code === "dev" && devWithApi ? (billing?.existingClient ? "194,99" : "264,90") : (billing?.existingClient ? plan.existingPrice : plan.price)}</strong>
                           <small>{plan.period}</small>
                         </div>
                         <p>{plan.desc}</p>

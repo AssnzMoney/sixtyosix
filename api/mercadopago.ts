@@ -163,9 +163,8 @@ export function createBillingService(env:Env=process.env,request:typeof fetch=fe
     const ids=rows.map(item=>item.id)
     const router=await loadRouter(env,request)
     const payments=ids.length?await db<ObjectValue[]>('billing_payments',{subscription_id:`in.(${ids.join(',')})`,select:'id,subscription_id,status,amount_cents,currency,approved_at,period_start,period_end',order:'period_end.desc',limit:'100'}):[]
-    const linkedClients=await db<{id:string}[]>('gateway_clients',{user_id:`eq.${userId}`,select:'id',limit:'20'}).catch(()=>[] as {id:string}[])
-    const hasManualKey=linkedClients.length?await db<{created_at:string;expires_at:string}[]>('router_keys',{gateway_client_id:`in.(${linkedClients.map(c=>c.id).join(',')})`,select:'created_at,expires_at',limit:'20'}).then(ks=>ks.some(k=>Date.parse(k.expires_at)-Date.parse(k.created_at)>=23*3600000)).catch(()=>false):false
-    const existingClient=hasManualKey||rows.some(item=>Boolean(item.paid_until)||item.provider_status==='authorized'||item.provider_status==='approved')||payments.some(p=>p.status==='approved')
+    // Regra única no banco: preço de cliente atual só para quem pagou os valores antigos (não quem pagou o preço cheio).
+    const existingClient=(await db<unknown>('rpc/billing_is_existing_client',{},'POST',{p_user_id:userId}).catch(()=>false))===true
     return {existingClient,subscriptions:rows.map(item=>({id:item.id,plan:item.plan_code,name:billingPlans[item.plan_code]?.name||item.plan_code,amount:(existingClient&&item.paid_until?billingPlans[item.plan_code]?.existingAmount??item.amount_cents:item.amount_cents)/100,api:item.api_enabled,models:canonicalModels(router,withPlanModels(item.models,router.proAliases)),mode:item.billing_mode||'recurring',active:subscriptionActive(item),expires:item.paid_until,status:item.provider_status,created:item.created_at,keyRevoked:Boolean(accesses.find(a=>a.subscription_id===item.id)?.revoked_at),checkoutUrl:item.provider_status==='pending'?item.checkout_url:null})),payments}
   }
   return {

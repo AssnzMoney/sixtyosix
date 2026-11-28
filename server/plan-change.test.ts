@@ -44,8 +44,27 @@ test('troca de plano: Starter + API vira Pro sem mexer no período pago, e a ren
   const result = await act('Bearer t', { action: 'subscription-plan', id: SUB, plan: 'pro' }) as any
   assert.equal(result.plan, 'Pro')
   const sub = patches.find((p) => p.path.startsWith('/rest/v1/billing_subscriptions'))!
-  assert.deepEqual(sub.body, { plan_code: 'pro', api_enabled: true, models: ['claude-fable-5-2', 'argon-4', 'gpt-6-astra', 'glm-5'], amount_cents: 24990 })
+  assert.deepEqual(sub.body, { plan_code: 'pro', api_enabled: true, models: ['claude-fable-5-2', 'argon-4', 'gpt-6-astra', 'glm-5'], amount_cents: 31990 }, 'quem pagou o preço cheio continua no preço cheio')
   assert.ok(!('paid_until' in sub.body), 'o período pago não muda')
+})
+
+test('troca de plano de cliente que pagava os preços antigos: renovação no preço de cliente atual', async () => {
+  const patches: { path: string; body: any }[] = []
+  const request = (async (input: string, init: RequestInit = {}) => {
+    const url = new URL(String(input))
+    if (url.pathname === '/auth/v1/user') return Response.json({ id: 'admin-1', email: 'alissonmedeiroz007@gmail.com', email_confirmed_at: '2026-01-01T00:00:00Z' })
+    if (url.pathname.endsWith('/rpc/billing_is_existing_client')) return Response.json(true)
+    if (init.method === 'PATCH') {
+      patches.push({ path: url.pathname + url.search, body: JSON.parse(String(init.body)) })
+      return Response.json([{ id: 'ok' }])
+    }
+    if (url.pathname.endsWith('/billing_subscription_state')) return Response.json([{ id: SUB, user_id: USER, ...paid }])
+    if (url.pathname.endsWith('/router_models')) return Response.json(ROUTER)
+    return Response.json([])
+  }) as typeof fetch
+  await createAdminActions(env, request)('Bearer t', { action: 'subscription-plan', id: SUB, plan: 'pro' })
+  const sub = patches.find((p) => p.path.startsWith('/rest/v1/billing_subscriptions'))!
+  assert.equal(sub.body.amount_cents, 24990)
 })
 
 test('troca de plano: chave do Roteador com lista de modelos ganha os do plano novo; com todos, fica como está', async () => {
