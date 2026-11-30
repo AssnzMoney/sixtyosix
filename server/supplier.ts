@@ -37,7 +37,7 @@ export function supplierUrl(base: string, path: string, search = ''): string {
  * Chaves lembradas: um caminho do corpo ("output_config.effort"), "beta:<nome>", "tool:<tipo>",
  * "tools.*.<campo>" (campo de cada ferramenta) e "thinking.disabled" (só o thinking desligado).
  */
-const STRIPPABLE = ['output_config.effort', 'output_config.format', 'output_config', 'output_format', 'reasoning_effort', 'reasoning.effort', 'context_management', 'client_metadata', 'speed', 'inference_geo', 'service_tier', 'safeguards', 'thinking.disabled', 'thinking.between_tools']
+const STRIPPABLE = ['output_config.effort', 'output_config.format', 'output_config', 'output_format', 'reasoning_effort', 'reasoning.effort', 'reasoning.summary', 'reasoning', 'include', 'prompt_cache_key', 'prompt_cache_retention', 'context_management', 'client_metadata', 'speed', 'inference_geo', 'service_tier', 'safeguards', 'thinking.disabled', 'thinking.between_tools', 'thinking', 'cache_control.ttl', 'cache_control.scope']
 const TOOL_FIELDS = ['defer_loading', 'eager_input_streaming', 'strict', 'input_examples', 'allowed_callers', 'type', 'cache_control']
 /*
  * Campos opcionais do formato chat que o fornecedor não aceita quando converte o chat para o formato nativo dele
@@ -95,7 +95,13 @@ export function unsupportedFix(status: number, text: string, sent?: Record<strin
   if (conversion && CHAT_CONVERSION_FIELDS.includes(conversion[1].toLowerCase())) return `chat:${conversion[1].toLowerCase()}`
   // "output_config: Extra inputs are not permitted" (às vezes como "messages.1.output_config" ou "output_config.format").
   // "safeguards: Extra inputs are not permitted" ou "request.context_management não é suportado neste transporte.".
-  const extra = /(?:^|[\s.'"`])(output_config|output_format|context_management|client_metadata|speed|inference_geo|service_tier|safeguards)(?:\.(effort|format))?['"`]?:?\s*(?:Extra inputs are not permitted|is not (?:supported|permitted)|not supported|unknown field|n[ãa]o [ée] suportado)/i.exec(message)
+  if (/cache_control[^\n]*\.(ttl|scope)\b/i.test(message) && /extra inputs|not permitted|not supported|unknown field|unexpected|invalid|n[ãa]o [ée] suportado/i.test(message)) {
+    return /cache_control[^\n]*\.ttl\b/i.test(message) ? 'cache_control.ttl' : 'cache_control.scope'
+  }
+  if (/temperature[^\n]*thinking|thinking[^\n]*temperature/i.test(message) || (/budget_tokens/i.test(message) && /max_tokens|greater|less|minimum|must be/i.test(message))) {
+    return 'thinking'
+  }
+  const extra = /(?:^|[\s.'"`])(output_config|output_format|reasoning|include|prompt_cache_key|prompt_cache_retention|context_management|client_metadata|speed|inference_geo|service_tier|safeguards)(?:\.(effort|format|summary))?['"`]?:?\s*(?:Extra inputs are not permitted|is not (?:supported|permitted)|not supported|unknown field|n[ãa]o [ée] suportado|unsupported|invalid|requires|verified)/i.exec(message)
   if (extra) return extra[2] ? `${extra[1]}.${extra[2]}` : extra[1]
   return null
 }
@@ -128,10 +134,32 @@ const withoutKey = (value: unknown, key: string) => {
   delete copy[key]
   return copy
 }
+function stripCacheControlSubfield(value: unknown, field: string): unknown {
+  if (Array.isArray(value)) return value.map((item) => stripCacheControlSubfield(item, field))
+  if (!value || typeof value !== 'object') return value
+  const obj = value as Record<string, unknown>
+  let changed = false
+  const copy: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === 'cache_control' && v && typeof v === 'object' && !Array.isArray(v) && field in (v as Record<string, unknown>)) {
+      const cc = withoutKey(v, field) as Record<string, unknown>
+      if (Object.keys(cc).length) copy[k] = cc
+      changed = true
+    } else {
+      const next = stripCacheControlSubfield(v, field)
+      if (next !== v) changed = true
+      copy[k] = next
+    }
+  }
+  return changed ? copy : value
+}
 function applyFix(next: Record<string, unknown>, fix: string, path: string) {
   if (fix.startsWith('beta:')) return // vai no cabeçalho (supplierBetas)
   if (fix.startsWith('chat:')) {
     if (endpointKind(path) === 'chat') delete next[fix.slice(5)]
+  } else if (fix === 'cache_control.ttl' || fix === 'cache_control.scope') {
+    const sub = fix.slice('cache_control.'.length)
+    for (const k of ['system', 'messages', 'tools']) if (k in next) next[k] = stripCacheControlSubfield(next[k], sub)
   } else if (fix === 'thinking.disabled') {
     if ((next.thinking as { type?: unknown } | undefined)?.type === 'disabled') delete next.thinking
   } else if (fix === 'thinking.between_tools') {

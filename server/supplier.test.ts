@@ -244,6 +244,13 @@ test('Claude Code 2.1.323: campo safeguards recusado sai do pedido (no topo e na
   assert.equal(unsupportedFix(400, '{"error":{"message":"tool.type não é suportado neste transporte."}}', { tools: [{ name: 'Read', type: 'custom' }, { type: 'advisor_20260301', name: 'advisor' }] }), 'tool:advisor_20260301')
   assert.equal(unsupportedFix(400, '{"error":{"message":"tool.type não é suportado neste transporte."}}', { tools: [{ name: 'Read', type: 'custom' }] }), 'tools.*.type')
   assert.equal(unsupportedFix(400, '{"error":{"message":"request.client_metadata não é suportado neste transporte."}}'), 'client_metadata')
+  assert.equal(unsupportedFix(400, '{"error":{"message":"reasoning.summary: Extra inputs are not permitted"}}'), 'reasoning.summary')
+  assert.equal(unsupportedFix(400, '{"error":{"message":"messages.0.content.0.cache_control.ttl: Extra inputs are not permitted"}}'), 'cache_control.ttl')
+  assert.equal(unsupportedFix(400, '{"error":{"message":"temperature may only be set to 1 when thinking is enabled"}}'), 'thinking')
+  assert.equal(rememberUnsupported('teste/cache-ttl', 'cache_control.ttl'), true)
+  const cleaned = JSON.parse(supplierRequestBody({ model: 'claude-opus-5-5', system: [{ type: 'text', text: 'sys', cache_control: { type: 'ephemeral', ttl: '1h' } }], messages: [{ role: 'user', content: [{ type: 'text', text: 'oi', cache_control: { type: 'ephemeral', ttl: '1h' } }] }] }, '/v1/messages', 'teste/cache-ttl').body)
+  assert.deepEqual(cleaned.system[0].cache_control, { type: 'ephemeral' })
+  assert.deepEqual(cleaned.messages[0].content[0].cache_control, { type: 'ephemeral' })
 })
 
 test('Claude Code 2.1.325: thinking.block_binding recusado sai do pedido e o thinking continua', async () => {
