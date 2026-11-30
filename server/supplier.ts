@@ -37,7 +37,7 @@ export function supplierUrl(base: string, path: string, search = ''): string {
  * Chaves lembradas: um caminho do corpo ("output_config.effort"), "beta:<nome>", "tool:<tipo>",
  * "tools.*.<campo>" (campo de cada ferramenta) e "thinking.disabled" (só o thinking desligado).
  */
-const STRIPPABLE = ['output_config.effort', 'output_config.format', 'output_config', 'output_format', 'reasoning_effort', 'reasoning.effort', 'reasoning.summary', 'reasoning', 'include', 'prompt_cache_key', 'prompt_cache_retention', 'context_management', 'client_metadata', 'speed', 'inference_geo', 'service_tier', 'safeguards', 'thinking.disabled', 'thinking.between_tools', 'thinking', 'cache_control.ttl', 'cache_control.scope']
+const STRIPPABLE = ['output_config.effort', 'output_config.format', 'output_config', 'output_format', 'reasoning_effort', 'reasoning.effort', 'reasoning.summary', 'reasoning.context', 'reasoning', 'include', 'prompt_cache_key', 'prompt_cache_retention', 'context_management', 'client_metadata', 'speed', 'inference_geo', 'service_tier', 'safeguards', 'thinking.disabled', 'thinking.between_tools', 'thinking', 'cache_control.ttl', 'cache_control.scope']
 const TOOL_FIELDS = ['defer_loading', 'eager_input_streaming', 'strict', 'input_examples', 'allowed_callers', 'type', 'cache_control']
 /*
  * Campos opcionais do formato chat que o fornecedor não aceita quando converte o chat para o formato nativo dele
@@ -101,7 +101,7 @@ export function unsupportedFix(status: number, text: string, sent?: Record<strin
   if (/temperature[^\n]*thinking|thinking[^\n]*temperature/i.test(message) || (/budget_tokens/i.test(message) && /max_tokens|greater|less|minimum|must be/i.test(message))) {
     return 'thinking'
   }
-  const extra = /(?:^|[\s.'"`])(output_config|output_format|reasoning|include|prompt_cache_key|prompt_cache_retention|context_management|client_metadata|speed|inference_geo|service_tier|safeguards)(?:\.(effort|format|summary))?['"`]?:?\s*(?:Extra inputs are not permitted|is not (?:supported|permitted)|not supported|unknown field|n[ãa]o [ée] suportado|unsupported|invalid|requires|verified)/i.exec(message)
+  const extra = /(?:^|[\s.'"`])(output_config|output_format|reasoning|include|prompt_cache_key|prompt_cache_retention|context_management|client_metadata|speed|inference_geo|service_tier|safeguards)(?:\.(effort|format|summary|context))?['"`]?:?\s*(?:Extra inputs are not permitted|is not (?:supported|permitted)|not supported|unknown field|n[ãa]o [ée] suportado|unsupported|invalid|requires|verified)/i.exec(message)
   if (extra) return extra[2] ? `${extra[1]}.${extra[2]}` : extra[1]
   return null
 }
