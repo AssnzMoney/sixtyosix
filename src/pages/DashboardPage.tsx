@@ -829,11 +829,11 @@ ANTHROPIC_MODEL=${guideModel}`
   const opencodeConfig = JSON.stringify(
     {
       $schema: "https://opencode.ai/config.json",
-      providers: {
+      provider: {
         sixtysix: {
+          npm: "@ai-sdk/openai-compatible",
           name: "SixtySix",
-          package: "@opencode/ai/providers/openai-compatible",
-          settings: { baseURL: "https://www.sixtysix.online/v1", apiKey: actualKey },
+          options: { baseURL: "https://www.sixtysix.online/v1", apiKey: actualKey },
           models: { "argon-4": { name: "Argon 4" } },
         },
       },
