@@ -233,6 +233,7 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     const text=await response.text()
     const message=anthropicStreamToMessage(text)
     if(!message)return new Response(text,{status:502,headers:{'content-type':'text/plain'}})
+    if(message.type==='error'&&/nenhuma conta do pool|overloaded|rate.?limit|temporarily unavailable/i.test(JSON.stringify(message.error||'')))return new Response(JSON.stringify(message),{status:503,headers:{'content-type':'application/json'}})
     return new Response(JSON.stringify(message),{status:200,headers:{'content-type':'application/json'}})
   }
   const send=async(payloadBody:string)=>{
