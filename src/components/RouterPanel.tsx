@@ -258,13 +258,11 @@ export default function RouterPanel({ token, usage, period, users = [], siteKeys
     }
   }
   const editDraft = (key: string, change: Partial<Draft>) => setDrafts((list) => list && list.map((d) => (d.key === key ? { ...d, ...change } : d)))
-  /** Cria uma segunda linha para vender o mesmo modelo do provedor com outro nome (ex.: Argon vendido também como Claude Opus). */
+  /** Cria outro apelido para o mesmo upstream, sem alterar identidade ou capacidades. */
   function duplicateDraft(item: Draft) {
     setDrafts((list) => {
       if (!list) return list
-      const used = new Set(list.filter((d) => d.sell).map((d) => d.alias))
-      const alias = !used.has('claude-opus-5-5') ? 'claude-opus-5-5' : !used.has('claude-opus') ? 'claude-opus' : ''
-      const copy: Draft = { key: 'dup:' + Date.now() + ':' + Math.random().toString(36).slice(2, 6), upstream: item.upstream, upstreamName: item.upstreamName, sell: true, alias, label: alias ? suggestLabel(alias, '') : 'Claude Opus', in_pro: item.in_pro, missing: item.missing }
+      const copy: Draft = { key: 'dup:' + Date.now() + ':' + Math.random().toString(36).slice(2, 6), upstream: item.upstream, upstreamName: item.upstreamName, sell: true, alias: '', label: item.label, in_pro: item.in_pro, missing: item.missing }
       const index = list.findIndex((d) => d.key === item.key)
       const next = [...list]
       next.splice(index + 1, 0, copy)
@@ -1008,7 +1006,7 @@ Ela para de funcionar na hora e some da lista. Não dá para desfazer.`)) return
             </button>
           </form>
           <p className="sx-router-help">
-            Use para um modelo que o provedor não listou ou para dar outro nome ao mesmo modelo (ex.: os nomes dos planos <code>claude-opus-5-5</code>, <code>argon-4</code> e <code>gpt-6-astra</code>).
+            Use para um modelo que o provedor não listou ou para criar outro apelido para o mesmo modelo. O apelido não altera o fabricante, as capacidades nem a compatibilidade do modelo de origem.
           </p>
           {!drafts ? (
             <p className="sx-admin-empty">Consultando os modelos do provedor…</p>

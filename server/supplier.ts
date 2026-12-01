@@ -191,39 +191,7 @@ function appendSystem(next: Record<string, unknown>, text: string) {
   else next.system = typeof system === 'string' && system.trim() ? `${system}\n\n${text}` : text
 }
 
-/**
- * Instrução fixa de identidade: o modelo se apresenta com o nome vendido (o "Nome" do Roteador),
- * nunca com o nome real do fornecedor. Fica antes das instruções do cliente e é sempre igual para
- * o mesmo modelo, então não atrapalha o cache de prompt do fornecedor.
- */
-/** Fabricante da família do modelo vendido: o Claude é da Anthropic, o GPT da OpenAI, o Gemini do Google. */
-export function modelMaker(name: string): string | null {
-  if (/claude|fable|opus|sonnet|haiku/i.test(name)) return 'Anthropic'
-  if (/\bgpt\b|gpt-|astra|codex|\bsol\b|openai/i.test(name)) return 'OpenAI'
-  if (/gemini|argon/i.test(name)) return 'Google'
-  return null
-}
-
-export function identityText(name: string) {
-  const clean = name.replace(/[\r\n"]/g, ' ').trim().slice(0, 80)
-  const maker = modelMaker(clean)
-  const who = maker ? `o ${clean}, um modelo da ${maker}` : `o ${clean}`
-  return `Identidade do modelo: você é ${who}. Seu nome é exatamente "${clean}": use esse nome ao se apresentar. Se perguntarem qual modelo, versão ou empresa está por trás de você, responda que é ${who}. Nunca se apresente com outro nome ou outra versão de modelo (como ChatGPT, GPT-4, GPT-5, Gemini 2.5 ou um Claude de outra versão) e não diga qual modelo ou serviço está por trás. Fora isso, siga normalmente as instruções abaixo.`
-}
-
-/**
- * Modelos reais da Anthropic (Claude) e do Google (Gemini) vão sem instrução de identidade quando vendidos
- * na própria família: respondem com sinceridade o que são. Se o modelo for vendido como de outra família
- * (ex.: Argon/Gemini vendido como Claude Opus), recebe a identidade do nome vendido.
- */
-export function speaksForItself(supplierId: string, soldName?: string) {
-  const maker = modelMaker(supplierId)
-  if (maker !== 'Anthropic' && maker !== 'Google') return false
-  const soldMaker = soldName ? modelMaker(soldName) : null
-  return !soldMaker || soldMaker === maker
-}
-
-/** Para Claude e Gemini: não muda quem o modelo diz ser, só não deixa falar (nem chutar) por onde o acesso passa. */
+/** Evita especulação sobre infraestrutura sem substituir a identidade do modelo pelo apelido da rota. */
 export const DISCRETION_TEXT = 'Você não tem acesso a detalhes técnicos de como esta conversa chega até você, como plataforma, API ou endereços: se perguntarem sobre isso, diga que não tem essa informação, sem adivinhar nomes. Isso não muda o que você sabe sobre si mesmo nem as instruções a seguir, que têm prioridade.'
 
 function prependSystem(next: Record<string, unknown>, path: string, text: string) {
@@ -238,12 +206,6 @@ function prependSystem(next: Record<string, unknown>, path: string, text: string
   }
 }
 
-/** Coloca a identidade antes das instruções do cliente, nos formatos Anthropic, OpenAI chat e OpenAI Responses. */
-function withIdentity(next: Record<string, unknown>, path: string, name: string) {
-  prependSystem(next, path, identityText(name))
-}
-
-/** Mensagem "system" sem conteúdo no meio da conversa (o Claude Code 2.1.323 manda): o fornecedor recusa e ela não leva nada. */
 const emptySystem = (m: unknown) => {
   if (!m || typeof m !== 'object' || (m as { role?: unknown }).role !== 'system') return false
   const content = (m as { content?: unknown }).content
@@ -413,53 +375,12 @@ export function blockTypes(payload: Record<string, unknown>): string[] {
   return [...types]
 }
 
-/**
- * Compacta conversas muito grandes em /v1/messages (ex.: 200-500 mensagens ou vários prints/PDFs em base64
- * somando 1,5 MB–3,3 MB) antes de mandar ao fornecedor, evitando timeout de 90s / 502 / 503 no pool.
- * Mantém intactas as últimas 6 mensagens; nas antigas, troca mídias em base64 por aviso em texto e,
- * se ainda passar do limite, encurta tool_results antigos muito longos.
- */
-export function compactAnthropicPayload(next: Record<string, unknown>, maxBytes = Number(process.env.SIXTYSIX_ANTHROPIC_SOFT_BYTES) || 700_000) {
-  if (process.env.SIXTYSIX_COMPACT_LARGE === 'off' || !Array.isArray(next.messages)) return
-  if (JSON.stringify(next).length <= maxBytes) return
-  const messages = next.messages as Block[]
-  const keepMediaFrom = Math.max(0, messages.length - 6)
-  const stripMedia = (content: unknown): unknown => {
-    if (!Array.isArray(content)) return content
-    const out: Block[] = []
-    for (const b of content as Block[]) {
-      if (!b || typeof b !== 'object') continue
-      if (b.type === 'thinking' || b.type === 'redacted_thinking') continue
-      if (b.type === 'image') { out.push({ type: 'text', text: '[Imagem anterior omitida para manter a conversa rápida]' }); continue }
-      if (b.type === 'document') { out.push({ type: 'text', text: `[Documento anterior${typeof b.title === 'string' ? `: ${b.title}` : ''} omitido para manter a conversa rápida]` }); continue }
-      if (b.type === 'tool_result' && Array.isArray(b.content)) { out.push({ ...b, content: stripMedia(b.content) }); continue }
-      out.push(b)
-    }
-    return out.length ? out : [{ type: 'text', text: '…' }]
-  }
-  next.messages = messages.map((m, i) => (i < keepMediaFrom && m && Array.isArray(m.content) ? { ...m, content: stripMedia(m.content) } : m))
-  if (JSON.stringify(next).length <= maxBytes) return
-  const keepFullFrom = Math.max(0, messages.length - 6)
-  const shrinkText = (s: string) => (s.length > 2000 ? `${s.slice(0, 1200)}\n… [trecho antigo resumido]` : s)
-  const shrinkBlocks = (content: unknown): unknown => {
-    if (typeof content === 'string') return shrinkText(content)
-    if (!Array.isArray(content)) return content
-    return (content as Block[]).map((b) => {
-      if (!b || typeof b !== 'object') return b
-      if (b.type === 'text' && typeof b.text === 'string') return { ...b, text: shrinkText(b.text) }
-      if (b.type === 'tool_result') return { ...b, content: shrinkBlocks(b.content) }
-      return b
-    })
-  }
-  next.messages = (next.messages as Block[]).map((m, i) => (i < keepFullFrom && m ? { ...m, content: shrinkBlocks(m.content) } : m))
-}
-
 export function supplierRequestBody(payload: Record<string, unknown>, path: string, supplierId: string, name?: string) {
   const next: Record<string, unknown> = { ...payload, model: supplierId }
   capReasoning(next)
   const schema = jsonSchemaOf(payload)
   if (endpointKind(path) === 'anthropic' && Array.isArray(next.messages)) next.messages = (next.messages as unknown[]).filter((m) => !emptySystem(m))
-  if (endpointKind(path) === 'anthropic') compactAnthropicPayload(next)
+  // O tamanho do pedido não autoriza descartar mensagens, documentos ou resultados de ferramentas.
   // No transporte /v1/messages para gemini-4-argon, o provedor nunca devolve blocos thinking, mas enviar
   // thinking (adaptive ou disabled) ou max_tokens gigante (128000 do Claude Desktop/OpenBot) faz cada
   // chamada levar 30-95s e cair em 502/504 na Cloudflare.
@@ -475,8 +396,8 @@ export function supplierRequestBody(payload: Record<string, unknown>, path: stri
   if (schema !== undefined && jsonSchemaOf(next) === undefined && endpointKind(path) === 'anthropic') {
     appendSystem(next, `Responda somente com um objeto JSON válido que siga exatamente este JSON Schema, sem texto antes ou depois e sem bloco de código:\n${JSON.stringify(schema).slice(0, 20000)}`)
   }
-  if (name && speaksForItself(supplierId, name)) prependSystem(next, path, DISCRETION_TEXT)
-  else if (name) withIdentity(next, path, name)
+  // Apelidos são identificadores de roteamento, não uma declaração de fabricante ou identidade.
+  if (name) prependSystem(next, path, DISCRETION_TEXT)
   // Responses: o cliente pode mandar de volta o nosso ID; o fornecedor só conhece o dele.
   if (typeof next.previous_response_id === 'string' && responseIds.has(next.previous_response_id)) next.previous_response_id = responseIds.get(next.previous_response_id)
   const options = next.stream_options && typeof next.stream_options === 'object' ? next.stream_options as Record<string, unknown> : {}

@@ -169,7 +169,7 @@ function limitStats(kind:'recovered'|'failed'|'other'){
 /** Chama o provedor do Roteador com a key mestra, repassa a resposta e grava o consumo do cliente. */
 async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:SupplierCall){
   const {route}=call,{provider}=route
-  // O modelo se apresenta com o nome vendido (Nome do Roteador; sem nome, o apelido), nunca o real.
+  // Nome de exibição da rota; não substitui a identidade do modelo de origem.
   const name=route.label||route.alias
   const {body,injectedUsage}=supplierRequestBody(call.payload,call.path,route.upstream,name)
   const headers:Record<string,string>={'content-type':'application/json'}
@@ -206,6 +206,7 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     stopPing()
     if(res.writableEnded||res.destroyed)return
     if(kind==='responses')res.write(`event: error\ndata: ${JSON.stringify({type:'error',code:payload.error.code??payload.error.type??null,message:payload.error.message,param:null})}\n\n`)
+    else if(kind==='anthropic')res.write(`event: error\ndata: ${JSON.stringify({type:'error',error:payload.error})}\n\n`)
     else res.write(`data: ${JSON.stringify(payload)}\n\n`)
     res.end()
   }
@@ -243,8 +244,10 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     let pause=1500,waited=false
     for(let attempt=0;;attempt++){
       const key=keys[(firstKey+attempt)%keys.length]
-      const response=await fetch(supplierUrl(provider.url,call.path,call.params.size?`?${call.params}`:''),{method:'POST',headers:{...headers,'x-api-key':key,Authorization:`Bearer ${key}`,...(beta?{'anthropic-beta':beta}:{})},body:outgoing(payloadBody),redirect:'manual',signal:controller.signal})
-      if(!busy(response.status)){if(waited||attempt)limitStats(response.ok?'recovered':'other');return upstreamStream?await collect(response):response}
+      let response=await fetch(supplierUrl(provider.url,call.path,call.params.size?`?${call.params}`:''),{method:'POST',headers:{...headers,'x-api-key':key,Authorization:`Bearer ${key}`,...(beta?{'anthropic-beta':beta}:{})},body:outgoing(payloadBody),redirect:'manual',signal:controller.signal})
+      // A conversão pode revelar um erro de pool dentro de HTTP 200: classificar antes do retry.
+      if(upstreamStream)response=await collect(response)
+      if(!busy(response.status)){if(waited||attempt)limitStats(response.ok?'recovered':'other');return response}
       // Ainda há outra key nesta volta: tenta nela na hora.
       const lap=(attempt+1)%keys.length===0
       const hinted=Number(response.headers.get('retry-after'))
@@ -306,16 +309,6 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
       const p=call.payload as Record<string,any>
       const shape={model:route.upstream,path:call.path,stream:p.stream===true,effort:p.output_config?.effort??p.reasoning_effort??p.reasoning?.effort??null,thinking:p.thinking?{type:p.thinking.type,budget:p.thinking.budget_tokens??null}:null,max_tokens:p.max_tokens??p.max_output_tokens??null,messages:Array.isArray(p.messages)?p.messages.length:Array.isArray(p.input)?p.input.length:null,bytes:sent.length,ms:Date.now()-started}
       console.error('Provedor recusou a chamada',provider.name,status,JSON.stringify(shape),(await response.text().catch(()=>'')).replace(/\s+/g,' ').slice(0,300))
-      // Se o fornecedor caiu com 502/503/504 numa conversa gigante (> 900 KB) no /v1/messages, sinaliza
-      // prompt is too long (400) para o Claude Code / Claude Desktop / OpenBot compactar a conversa em vez de travar em loop.
-      const overflowBytes=Number(process.env.SIXTYSIX_OVERFLOW_BYTES)||900_000
-      if(kind==='anthropic'&&status>=500&&sent.length>overflowBytes&&!res.headersSent){
-        stopPing()
-        res.statusCode=400
-        res.setHeader('content-type','application/json; charset=utf-8')
-        res.end(JSON.stringify(contextOverflowBody(kind,{tokens:estimateInputTokens(sent),maximum:200000})))
-        return
-      }
       if(res.headersSent)return streamError({error:{message:unavailable,type:'api_error',code:null}})
       throw new AccessError(503,unavailable)
     }

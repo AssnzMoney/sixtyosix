@@ -267,6 +267,40 @@ test('fornecedor fora do ar o tempo todo: depois da espera o cliente recebe o 50
   }
 })
 
+test('erro de pool dentro de SSE HTTP 200 entra no retry antes de retornar ao cliente sem stream', async () => {
+  let attempts = 0
+  const supplier = () => {
+    attempts++
+    if (attempts === 1) return new Response('event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Nenhuma conta do pool conseguiu responder."}}\n\n', { headers: { 'content-type': 'text/event-stream' } })
+    return Response.json({ type: 'message', role: 'assistant', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } })
+  }
+  await withAccess({ supplier }, async (base) => {
+    const response = await post(base, '/v1/messages', 'sk-sx-cliente', { model: 'argon-4', stream: false, max_tokens: 10, messages: [{ role: 'user', content: 'oi' }] })
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).content[0].text, 'ok')
+    assert.equal(attempts, 2)
+  })
+})
+
+test('pedido grande com falha do fornecedor continua 503, sem inventar estouro de contexto', async () => {
+  const saved = process.env.SIXTYSIX_429_WAIT_MS
+  process.env.SIXTYSIX_429_WAIT_MS = '0'
+  try {
+    await withAccess({ supplier: () => Response.json({ error: { message: 'pool indisponível' } }, { status: 503 }) }, async (base, _usage, calls) => {
+      const content = 'á'.repeat(950_000)
+      const response = await post(base, '/v1/messages', 'sk-sx-cliente', { model: 'argon-4', stream: false, messages: [{ role: 'user', content }] })
+      assert.equal(response.status, 503)
+      assert.doesNotMatch(await response.text(), /prompt is too long|200000/)
+      assert.equal(JSON.parse(String(calls[0].init.body)).messages[0].content, content)
+      assert.equal(calls.length, 1)
+    })
+  } finally {
+    if (saved === undefined) delete process.env.SIXTYSIX_429_WAIT_MS
+    else process.env.SIXTYSIX_429_WAIT_MS = saved
+  }
+})
+
+
 test('duas chamadas ao mesmo tempo com o mesmo recurso recusado: as duas tentam sem ele e dão certo', async () => {
   const errors = console.error
   console.error = () => {}
@@ -857,6 +891,10 @@ test('stream OpenAI lento: o gateway manda sinal de vida até o modelo responder
       assert.doesNotMatch(text, /Delver/)
       const responsesError = await post(base, '/v1/responses', 'sk-sx-cliente', { model: 'argon-4', stream: true, input: 'oi' })
       assert.match(await responsesError.text(), /event: error\ndata: \{"type":"error"/)
+      const anthropicError = await post(base, '/v1/messages', 'sk-sx-cliente', { model: 'argon-4', stream: true, messages: [] })
+      const anthropicText = await anthropicError.text()
+      assert.match(anthropicText, /event: error\ndata: \{"type":"error","error":/)
+      assert.doesNotMatch(anthropicText, /Delver/)
     })
     // Erro rápido (antes do primeiro sinal): status de verdade, como antes.
     const fastError = () => Response.json({ error: { message: 'x' } }, { status: 429 })

@@ -157,26 +157,28 @@ test('identidade: Claude e Gemini reais vendidos na própria família só recebe
   assert.deepEqual(chat.messages[0], { role: 'system', content: DISCRETION_TEXT })
 })
 
-test('identidade: Argon (Gemini) vendido como Claude Opus recebe a identidade de Claude da Anthropic', () => {
+test('apelido de Claude não injeta identidade falsa no Gemini', () => {
   const clientSystem = [{ type: 'text', text: 'Claude Code', cache_control: { type: 'ephemeral' } }]
   const sent = JSON.parse(supplierRequestBody({ model: 'claude-opus-5-5', system: clientSystem }, '/v1/messages', 'google/gemini-4-argon', 'Claude Opus 5.5').body)
   assert.equal(sent.system.length, 2)
-  assert.match(sent.system[0].text, /você é o Claude Opus 5\.5, um modelo da Anthropic\./)
+  assert.equal(sent.system[0].text, DISCRETION_TEXT)
+  assert.equal(sent.model, 'google/gemini-4-argon')
+  assert.deepEqual(sent.system[1], clientSystem[0])
 })
 
-test('identidade: o modelo recebe o nome vendido antes das instruções do cliente, nos três formatos', () => {
+test('apelidos não mudam a identidade nos três formatos e preservam instruções do cliente', () => {
   const anthropicArray = JSON.parse(supplierRequestBody({ model: 'x', system: [{ type: 'text', text: 'Claude Code', cache_control: { type: 'ephemeral' } }] }, '/v1/messages', 'outro/modelo', 'Claude Fable 5.2').body)
-  assert.match(anthropicArray.system[0].text, /você é o Claude Fable 5\.2/)
+  assert.equal(anthropicArray.system[0].text, DISCRETION_TEXT)
   assert.deepEqual(anthropicArray.system[1], { type: 'text', text: 'Claude Code', cache_control: { type: 'ephemeral' } }, 'as instruções do cliente ficam intactas')
   const anthropicString = JSON.parse(supplierRequestBody({ model: 'x', system: 'Seja breve.' }, '/v1/messages', 'y', 'Argon 4').body)
-  assert.match(anthropicString.system, /^Identidade do modelo: você é o Argon 4.*\n\nSeja breve\.$/s)
-  assert.match(JSON.parse(supplierRequestBody({ model: 'x' }, '/v1/messages', 'y', 'Argon 4').body).system, /Argon 4/)
+  assert.equal(anthropicString.system, `${DISCRETION_TEXT}\n\nSeja breve.`)
+  assert.equal(JSON.parse(supplierRequestBody({ model: 'x' }, '/v1/messages', 'y', 'Argon 4').body).system, DISCRETION_TEXT)
   const chat = JSON.parse(supplierRequestBody({ model: 'x', messages: [{ role: 'user', content: 'oi' }] }, '/v1/chat/completions', 'y', 'GPT Astra 6').body)
   assert.equal(chat.messages[0].role, 'system')
-  assert.match(chat.messages[0].content, /GPT Astra 6/)
+  assert.equal(chat.messages[0].content, DISCRETION_TEXT)
   assert.deepEqual(chat.messages[1], { role: 'user', content: 'oi' })
   const responses = JSON.parse(supplierRequestBody({ model: 'x', instructions: 'Use português.' }, '/v1/responses', 'y', 'GPT Astra 6').body)
-  assert.match(responses.instructions, /GPT Astra 6.*\n\nUse português\.$/s)
+  assert.equal(responses.instructions, `${DISCRETION_TEXT}\n\nUse português.`)
   // Sem nome (ou em rotas sem conversa), nada muda.
   assert.equal(JSON.parse(supplierRequestBody({ model: 'x', system: 'a' }, '/v1/messages', 'y').body).system, 'a')
   assert.equal(JSON.parse(supplierRequestBody({ model: 'x', input: 'a' }, '/v1/embeddings', 'y', 'Nome').body).instructions, undefined)
@@ -282,21 +284,6 @@ test('omp/Cline: "store" recusado na conversão do chat sai só dos pedidos de c
   const responses = JSON.parse(supplierRequestBody({ model: 'gpt-6-astra', store: false, input: 'oi' }, '/v1/responses', 'teste/store').body)
   assert.equal(responses.store, false)
   assert.equal(unsupportedFix(400, '{"error":{"message":"Parâmetro não suportado nesta conversão: messages."}}'), null, 'campo essencial nunca sai')
-})
-
-test('identidade: o modelo diz o fabricante da família dele, nunca que é da SixtySix', async () => {
-  const { identityText, modelMaker } = await import('./supplier.ts')
-  assert.match(identityText('Claude Fable 5.2'), /você é o Claude Fable 5\.2, um modelo da Anthropic\./)
-  assert.match(identityText('Claude Opus 5.5'), /um modelo da Anthropic/)
-  assert.equal(modelMaker('GPT Astra 6'), 'OpenAI')
-  assert.equal(modelMaker('Astra 6'), 'OpenAI')
-  assert.equal(modelMaker('Argon 4'), 'Google')
-  assert.equal(modelMaker('GLM 5'), null)
-  assert.match(identityText('GLM 5'), /você é o GLM 5\. /)
-  for (const name of ['Claude Fable 5.2', 'Astra 6', 'Argon 4']) {
-    assert.ok(!/SixtySix/.test(identityText(name)), name)
-    assert.match(identityText(name), /não diga qual modelo ou serviço está por trás/)
-  }
 })
 
 test('pensamentos do histórico: 1ª etapa mantém os da última resposta; 2ª tira todos e o ajuste de pensamento', async () => {
@@ -416,21 +403,14 @@ test('stream do /v1/messages vira o JSON message (cliente pediu sem stream; Clou
   assert.equal(anthropicStreamToMessage('nada aqui'), null)
 })
 
-test('compactAnthropicPayload: remove mídias antigas e encurta tool_result antigo mantendo as últimas mensagens intactas', async () => {
-  const { compactAnthropicPayload } = await import('./supplier.ts')
-  const bigBase64 = 'A'.repeat(200_000)
-  const bigText = 'x'.repeat(5000)
-  const payload: Record<string, unknown> = {
-    model: 'gemini-4-argon',
-    messages: [
-      { role: 'user', content: [{ type: 'image', source: { type: 'base64', data: bigBase64 } }, { type: 'text', text: 'capa antiga' }] },
-      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: bigText }] },
-      ...Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: [{ type: 'image', source: { type: 'base64', data: 'RECENT' } }, { type: 'text', text: `msg ${i}` }] })),
-    ],
-  }
-  compactAnthropicPayload(payload, 5000)
-  const msgs = payload.messages as any[]
-  assert.equal(msgs[0].content[0].type, 'text', 'imagem antiga vira aviso em texto')
-  assert.ok(msgs[1].content[0].content.length < 2000, 'tool_result antigo é encurtado')
-  assert.equal(msgs[7].content[0].type, 'image', 'imagem recente permanece intacta')
+test('histórico grande mantém mídias e textos antigos sem alterar o pedido original', () => {
+  const messages = [
+    { role: 'user', content: [{ type: 'image', source: { type: 'base64', data: 'A'.repeat(800000) } }, { type: 'text', text: 'á'.repeat(10000) }] },
+    ...Array.from({ length: 10 }, () => ({ role: 'user', content: [{ type: 'text', text: 'mensagem recente' }] })),
+  ]
+  const payload = { model: 'argon-4', messages }
+  const original = JSON.stringify(payload)
+  const sent = JSON.parse(supplierRequestBody(payload, '/v1/messages', 'gemini-4-argon').body)
+  assert.deepEqual(sent.messages, messages)
+  assert.equal(JSON.stringify(payload), original)
 })
