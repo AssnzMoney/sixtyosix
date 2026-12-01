@@ -415,3 +415,22 @@ test('stream do /v1/messages vira o JSON message (cliente pediu sem stream; Clou
   assert.deepEqual(anthropicStreamToMessage('event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"x"}}\n\n'), { type: 'error', error: { type: 'overloaded_error', message: 'x' } })
   assert.equal(anthropicStreamToMessage('nada aqui'), null)
 })
+
+test('compactAnthropicPayload: remove mídias antigas e encurta tool_result antigo mantendo as últimas mensagens intactas', async () => {
+  const { compactAnthropicPayload } = await import('./supplier.ts')
+  const bigBase64 = 'A'.repeat(200_000)
+  const bigText = 'x'.repeat(5000)
+  const payload: Record<string, unknown> = {
+    model: 'gemini-4-argon',
+    messages: [
+      { role: 'user', content: [{ type: 'image', source: { type: 'base64', data: bigBase64 } }, { type: 'text', text: 'capa antiga' }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: bigText }] },
+      ...Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: [{ type: 'image', source: { type: 'base64', data: 'RECENT' } }, { type: 'text', text: `msg ${i}` }] })),
+    ],
+  }
+  compactAnthropicPayload(payload, 5000)
+  const msgs = payload.messages as any[]
+  assert.equal(msgs[0].content[0].type, 'text', 'imagem antiga vira aviso em texto')
+  assert.ok(msgs[1].content[0].content.length < 2000, 'tool_result antigo é encurtado')
+  assert.equal(msgs[7].content[0].type, 'image', 'imagem recente permanece intacta')
+})

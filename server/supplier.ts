@@ -413,11 +413,53 @@ export function blockTypes(payload: Record<string, unknown>): string[] {
   return [...types]
 }
 
+/**
+ * Compacta conversas muito grandes em /v1/messages (ex.: 200-500 mensagens ou vários prints/PDFs em base64
+ * somando 1,5 MB–3,3 MB) antes de mandar ao fornecedor, evitando timeout de 90s / 502 / 503 no pool.
+ * Mantém intactas as últimas 6 mensagens; nas antigas, troca mídias em base64 por aviso em texto e,
+ * se ainda passar do limite, encurta tool_results antigos muito longos.
+ */
+export function compactAnthropicPayload(next: Record<string, unknown>, maxBytes = Number(process.env.SIXTYSIX_ANTHROPIC_SOFT_BYTES) || 700_000) {
+  if (process.env.SIXTYSIX_COMPACT_LARGE === 'off' || !Array.isArray(next.messages)) return
+  if (JSON.stringify(next).length <= maxBytes) return
+  const messages = next.messages as Block[]
+  const keepMediaFrom = Math.max(0, messages.length - 6)
+  const stripMedia = (content: unknown): unknown => {
+    if (!Array.isArray(content)) return content
+    const out: Block[] = []
+    for (const b of content as Block[]) {
+      if (!b || typeof b !== 'object') continue
+      if (b.type === 'thinking' || b.type === 'redacted_thinking') continue
+      if (b.type === 'image') { out.push({ type: 'text', text: '[Imagem anterior omitida para manter a conversa rápida]' }); continue }
+      if (b.type === 'document') { out.push({ type: 'text', text: `[Documento anterior${typeof b.title === 'string' ? `: ${b.title}` : ''} omitido para manter a conversa rápida]` }); continue }
+      if (b.type === 'tool_result' && Array.isArray(b.content)) { out.push({ ...b, content: stripMedia(b.content) }); continue }
+      out.push(b)
+    }
+    return out.length ? out : [{ type: 'text', text: '…' }]
+  }
+  next.messages = messages.map((m, i) => (i < keepMediaFrom && m && Array.isArray(m.content) ? { ...m, content: stripMedia(m.content) } : m))
+  if (JSON.stringify(next).length <= maxBytes) return
+  const keepFullFrom = Math.max(0, messages.length - 6)
+  const shrinkText = (s: string) => (s.length > 2000 ? `${s.slice(0, 1200)}\n… [trecho antigo resumido]` : s)
+  const shrinkBlocks = (content: unknown): unknown => {
+    if (typeof content === 'string') return shrinkText(content)
+    if (!Array.isArray(content)) return content
+    return (content as Block[]).map((b) => {
+      if (!b || typeof b !== 'object') return b
+      if (b.type === 'text' && typeof b.text === 'string') return { ...b, text: shrinkText(b.text) }
+      if (b.type === 'tool_result') return { ...b, content: shrinkBlocks(b.content) }
+      return b
+    })
+  }
+  next.messages = (next.messages as Block[]).map((m, i) => (i < keepFullFrom && m ? { ...m, content: shrinkBlocks(m.content) } : m))
+}
+
 export function supplierRequestBody(payload: Record<string, unknown>, path: string, supplierId: string, name?: string) {
   const next: Record<string, unknown> = { ...payload, model: supplierId }
   capReasoning(next)
   const schema = jsonSchemaOf(payload)
   if (endpointKind(path) === 'anthropic' && Array.isArray(next.messages)) next.messages = (next.messages as unknown[]).filter((m) => !emptySystem(m))
+  if (endpointKind(path) === 'anthropic') compactAnthropicPayload(next)
   // No transporte /v1/messages para gemini-4-argon, o provedor nunca devolve blocos thinking, mas enviar
   // thinking (adaptive ou disabled) ou max_tokens gigante (128000 do Claude Desktop/OpenBot) faz cada
   // chamada levar 30-95s e cair em 502/504 na Cloudflare.

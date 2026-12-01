@@ -306,6 +306,16 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
       const p=call.payload as Record<string,any>
       const shape={model:route.upstream,path:call.path,stream:p.stream===true,effort:p.output_config?.effort??p.reasoning_effort??p.reasoning?.effort??null,thinking:p.thinking?{type:p.thinking.type,budget:p.thinking.budget_tokens??null}:null,max_tokens:p.max_tokens??p.max_output_tokens??null,messages:Array.isArray(p.messages)?p.messages.length:Array.isArray(p.input)?p.input.length:null,bytes:sent.length,ms:Date.now()-started}
       console.error('Provedor recusou a chamada',provider.name,status,JSON.stringify(shape),(await response.text().catch(()=>'')).replace(/\s+/g,' ').slice(0,300))
+      // Se o fornecedor caiu com 502/503/504 numa conversa gigante (> 900 KB) no /v1/messages, sinaliza
+      // prompt is too long (400) para o Claude Code / Claude Desktop / OpenBot compactar a conversa em vez de travar em loop.
+      const overflowBytes=Number(process.env.SIXTYSIX_OVERFLOW_BYTES)||900_000
+      if(kind==='anthropic'&&status>=500&&sent.length>overflowBytes&&!res.headersSent){
+        stopPing()
+        res.statusCode=400
+        res.setHeader('content-type','application/json; charset=utf-8')
+        res.end(JSON.stringify(contextOverflowBody(kind,{tokens:estimateInputTokens(sent),maximum:200000})))
+        return
+      }
       if(res.headersSent)return streamError({error:{message:unavailable,type:'api_error',code:null}})
       throw new AccessError(503,unavailable)
     }
