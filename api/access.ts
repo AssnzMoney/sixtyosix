@@ -189,7 +189,9 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
    * depois disso vai dentro do stream, no formato do endpoint. O /v1/messages (Claude Code) fica como era: ele espera
    * bastante e usa o status do erro (ex.: conversa grande demais, para resumir).
    */
-  const keepAlive=call.payload.stream===true&&kind!=='anthropic'
+  // Sinal de vida em streams SSE: para OpenAI (/v1/chat/completions e /v1/responses) e também para Gemini/Argon em
+  // /v1/messages (onde o Claude Desktop e o OpenBot desistem se passar ~25-30s sem receber nenhum byte).
+  const keepAlive=call.payload.stream===true&&(kind!=='anthropic'||/gemini-4|argon/i.test(route.upstream))
   const keepAliveMs=Number(process.env.SIXTYSIX_KEEPALIVE_MS)||5000
   let firstPing:ReturnType<typeof setTimeout>|undefined,pinger:ReturnType<typeof setInterval>|undefined
   const stopPing=()=>{clearTimeout(firstPing);clearInterval(pinger);firstPing=pinger=undefined}
