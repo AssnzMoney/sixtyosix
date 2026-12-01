@@ -105,12 +105,20 @@ export function createAccessService(env:Env=process.env,request:typeof fetch=fet
 export function claudeInternalRoute(router:RouterConfig,allowed:readonly string[],model:string):RouterRoute|undefined{
   // Também o formato antigo do Claude Code: claude-3-5-haiku-…, claude-3-7-sonnet-…
   const family=/^claude-(?:\d+(?:-\d+)?-)?(opus|sonnet|haiku)\b/i.exec(model)?.[1]?.toLowerCase()
-  if(!family)return undefined
-  const claude=allowed.filter(alias=>/^claude-/i.test(alias)).map(alias=>router.routes.get(alias)).filter((r):r is RouterRoute=>Boolean(r))
-  if(claude.length)return claude.find(r=>r.alias.toLowerCase().includes(family))||claude[0]
-  // Chave com Argon (sem claude-*): as chamadas internas do Claude Code (haiku/opus de fundo) também vão para o Argon.
-  const argon=allowed.filter(alias=>/^argon/i.test(alias)).map(alias=>router.routes.get(alias)).filter((r):r is RouterRoute=>Boolean(r))
-  return argon[0]
+  if(family){
+    const claude=allowed.filter(alias=>/^claude-/i.test(alias)).map(alias=>router.routes.get(alias)).filter((r):r is RouterRoute=>Boolean(r))
+    if(claude.length)return claude.find(r=>r.alias.toLowerCase().includes(family))||claude[0]
+    // Chave com Argon (sem claude-*): as chamadas internas do Claude Code (haiku/opus de fundo) também vão para o Argon.
+    const argon=allowed.filter(alias=>/^argon/i.test(alias)).map(alias=>router.routes.get(alias)).filter((r):r is RouterRoute=>Boolean(r))
+    return argon[0]
+  }
+  // Modelos padrão/internos do Codex e do Orca (gpt-5, gpt-5-codex, gpt-5.1, o3, o4-mini, codex-mini...):
+  // se o Orca/Codex mandar o modelo default da OpenAI por cima do config.toml, cai no GPT liberado na chave (ex.: gpt-6-astra).
+  if(/^(?:gpt-[45](?:[.-][\w.-]+)?|o[134](?:-[\w.-]+)?|codex-[\w.-]+)$/i.test(model.trim())){
+    const gpt=allowed.filter(alias=>/^gpt-/i.test(alias)).map(alias=>router.routes.get(alias)).filter((r):r is RouterRoute=>Boolean(r))
+    if(gpt.length)return gpt.find(r=>/astra/i.test(r.alias))||gpt[0]
+  }
+  return undefined
 }
 
 /** /glm/v1/... e /api/codex/... (endereços antigos) → /v1/... no provedor. /v1/v1/... (URL configurada já com /v1, como no app Claude desktop) → /v1/... */

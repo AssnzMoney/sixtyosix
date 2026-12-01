@@ -107,7 +107,8 @@ export function createAccountService(config: Config, request: typeof fetch = fet
           client_id: `in.(${mine.map(c => c.id).join(',')})`, and: `(created_at.gte.${start},created_at.lt.${end},created_at.lte.${new Date(asOf).toISOString()})`,
           order: 'created_at.desc,id.desc', limit: '1000', offset: String(offset),
         }) : []
-        return { keys: mine.filter(c=>c.visible!==false).map(c => ({ id: c.id, name: c.name, prefix: c.key_prefix || 'Chave anterior', active: c.enabled, created: c.created_at,managed:Boolean(c.managed),expires:c.expires||null,revealable:Boolean(c.router) })), usage, hasMore: usage.length === 1000, subscription, billingConnected:Boolean(config.billingConnected),
+        const existingClient = (await db<unknown>('rpc/billing_is_existing_client', {}, 'POST', { p_user_id: userId }).catch(() => false)) === true
+        return { keys: mine.filter(c=>c.visible!==false).map(c => ({ id: c.id, name: c.name, prefix: c.key_prefix || 'Chave anterior', active: c.enabled, created: c.created_at,managed:Boolean(c.managed),expires:c.expires||null,revealable:Boolean(c.router) })), usage, hasMore: usage.length === 1000, subscription, billingConnected:Boolean(config.billingConnected), existingClient,
           trial:null }
       }
       // Chaves antigas do gateway (sk-flg-) foram desativadas: a chave agora sai do Roteador e é entregue pelo WhatsApp.

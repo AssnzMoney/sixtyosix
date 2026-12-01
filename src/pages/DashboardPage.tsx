@@ -418,6 +418,7 @@ export default function DashboardPage() {
     rows: RequestRow[]
     trial: AccountTrial | null
     subscription: AccountSubscription | null
+    existingClient?: boolean
   } | null>(null)
   const ownData = accountData?.owner === session?.user.id ? accountData : null
   const keys = ownData?.keys || []
@@ -495,6 +496,7 @@ export default function DashboardPage() {
           keys: data.keys,
           trial: data.trial || null,
           subscription: data.subscription,
+          existingClient: Boolean(data.existingClient),
           rows: data.usage.map((r) => ({
             id: String(r.id),
             date: r.created_at,
@@ -825,7 +827,13 @@ ANTHROPIC_AUTH_TOKEN=${actualKey}
 ANTHROPIC_MODEL=${guideModel}`
   const modelSwitch = CLAUDE_TOOL_MODELS.map(([id, name]) => `/model ${id}`.padEnd(26) + `# ${name}`).join("\n")
   const codexConfig = `model = "gpt-6-astra"\nmodel_provider = "sixtysix"\nweb_search = "disabled"\n\n[model_providers.sixtysix]\nname = "Gateway"\nbase_url = "https://www.sixtysix.online/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nenv_http_headers = { "x-api-key" = "SIXTYSIX_GATEWAY_API_KEY" }\nmodel_catalog_url = "https://www.sixtysix.online/api/codex/models"`
-  // OpenCode (Argon 4): provedor compatível com OpenAI no opencode.json, já com a chave do cliente.
+  // Modelos incluídos nos arquivos de configuração do OpenCode e do pi: usa os da chave/plano do cliente + os modelos Pro padrão.
+  const DEFAULT_TOOL_MODEL_IDS = ["argon-4", "gemini-4-hydrogen", "gemini-4-neon", "gpt-6-astra", "claude-opus-5-5", "claude-opus-4-8"]
+  const rawToolModels = (siteKey?.ready && siteKey.models?.length ? siteKey.models : subscription?.models?.length ? subscription.models : trial?.models?.length ? trial.models : DEFAULT_TOOL_MODEL_IDS).filter(
+    (id) => !/^claude-fable/i.test(id),
+  )
+  const toolModelIds = [...new Set(["argon-4", ...rawToolModels, ...DEFAULT_TOOL_MODEL_IDS])]
+  // OpenCode (Argon 4 e demais modelos liberados): provedor compatível com OpenAI no opencode.json, já com a chave do cliente.
   const opencodeConfig = JSON.stringify(
     {
       $schema: "https://opencode.ai/config.json",
@@ -834,7 +842,7 @@ ANTHROPIC_MODEL=${guideModel}`
           npm: "@ai-sdk/openai-compatible",
           name: "SixtySix",
           options: { baseURL: "https://www.sixtysix.online/v1", apiKey: actualKey },
-          models: { "argon-4": { name: "Argon 4" } },
+          models: Object.fromEntries(toolModelIds.map((id) => [id, { name: ROUTER_MODEL_NAMES[id] || modelLabel(id) }])),
         },
       },
       model: "sixtysix/argon-4",
@@ -842,7 +850,7 @@ ANTHROPIC_MODEL=${guideModel}`
     null,
     2,
   )
-  // pi (Argon 4): provedor compatível com OpenAI no models.json do pi, já com a chave do cliente.
+  // pi (Argon 4 e demais modelos liberados): provedor compatível com OpenAI no models.json do pi, já com a chave do cliente.
   // O compat desliga o que proxies costumam recusar (store e papel developer): o pi não reconhece a nossa URL.
   const piConfig = JSON.stringify(
     {
@@ -854,7 +862,7 @@ ANTHROPIC_MODEL=${guideModel}`
           api: "openai-completions",
           apiKey: actualKey,
           compat: { supportsStore: false, supportsDeveloperRole: false, maxTokensField: "max_tokens" },
-          models: [{ id: "argon-4", name: "Argon 4" }],
+          models: toolModelIds.map((id) => ({ id, name: ROUTER_MODEL_NAMES[id] || modelLabel(id) })),
         },
       },
     },
@@ -2666,7 +2674,7 @@ sudo apt update && sudo apt install claude-desktop`}
                         <h3>{plan.name}</h3>
                         <div className="six-plan-card-price">
                           <span>R$</span>
-                          <strong>{plan.code === "dev" && devWithApi ? (billing?.existingClient ? "194,99" : "264,90") : (billing?.existingClient ? plan.existingPrice : plan.price)}</strong>
+                          <strong>{plan.code === "dev" && devWithApi ? (ownData?.existingClient ? "194,99" : "264,90") : (ownData?.existingClient ? plan.existingPrice : plan.price)}</strong>
                           <small>{plan.period}</small>
                         </div>
                         <p>{plan.desc}</p>
