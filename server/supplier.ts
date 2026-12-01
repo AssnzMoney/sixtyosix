@@ -418,11 +418,13 @@ export function supplierRequestBody(payload: Record<string, unknown>, path: stri
   capReasoning(next)
   const schema = jsonSchemaOf(payload)
   if (endpointKind(path) === 'anthropic' && Array.isArray(next.messages)) next.messages = (next.messages as unknown[]).filter((m) => !emptySystem(m))
-  // No transporte /v1/messages para modelos Gemini (ex.: gemini-4-argon, google/gemini-4-argon), o provedor
-  // nunca devolve blocos thinking, mas enviar thinking adaptive (ou budget alto) e max_tokens gigante
-  // (128000 do Claude Desktop/OpenBot) faz cada chamada levar 30-95s e cair em 502/504 na Cloudflare.
-  if (endpointKind(path) === 'anthropic' && /gemini-4|argon/i.test(supplierId) && process.env.SIXTYSIX_GEMINI_THINKING !== 'on') {
-    if ((next.thinking as { type?: unknown } | undefined)?.type !== 'disabled') delete next.thinking
+  // No transporte /v1/messages para gemini-4-argon, o provedor nunca devolve blocos thinking, mas enviar
+  // thinking (adaptive ou disabled) ou max_tokens gigante (128000 do Claude Desktop/OpenBot) faz cada
+  // chamada levar 30-95s e cair em 502/504 na Cloudflare.
+  if (endpointKind(path) === 'anthropic' && supplierId === 'gemini-4-argon' && process.env.SIXTYSIX_GEMINI_THINKING !== 'on') {
+    delete next.thinking
+  }
+  if (endpointKind(path) === 'anthropic' && /gemini-4|argon/i.test(supplierId)) {
     const maxOut = Number(process.env.SIXTYSIX_GEMINI_MAX_TOKENS) || 16384
     if (typeof next.max_tokens === 'number' && next.max_tokens > maxOut) next.max_tokens = maxOut
   }
