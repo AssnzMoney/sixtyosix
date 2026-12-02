@@ -438,6 +438,10 @@ export function supplierRequestBody(payload: Record<string, unknown>, path: stri
   }
   if (name && speaksForItself(supplierId, name)) prependSystem(next, path, DISCRETION_TEXT)
   else if (name) withIdentity(next, path, name)
+  // Compatibilidade de ferramentas: não transforma texto do modelo em comandos executáveis.
+  if (endpointKind(path) === 'anthropic' && /^(?:google\/)?gemini-4-argon$/i.test(supplierId) && Array.isArray(next.tools) && next.tools.length > 0) {
+    appendSystem(next, 'Protocolo de ferramentas: quando uma ação autorizada exigir uma ferramenta disponível, use o mecanismo nativo de chamadas de ferramentas desta API. Não substitua a chamada por texto JSON com content/tool_calls/name/arguments, XML ou blocos de código. Exemplos de código solicitados pelo usuário continuam sendo texto, não execução. Não invente ferramentas ou resultados. Uma promessa de agir não executa a ação: use a ferramenta nativa quando apropriado ou explique o impedimento. Respeite tool_choice, o modo de planejamento, as permissões, as confirmações pendentes e o escopo solicitado; não execute ações adicionais para contornar restrições. Respostas finais e perguntas de esclarecimento não precisam chamar ferramentas.')
+  }
   // Responses: o cliente pode mandar de volta o nosso ID; o fornecedor só conhece o dele.
   if (typeof next.previous_response_id === 'string' && responseIds.has(next.previous_response_id)) next.previous_response_id = responseIds.get(next.previous_response_id)
   const options = next.stream_options && typeof next.stream_options === 'object' ? next.stream_options as Record<string, unknown> : {}

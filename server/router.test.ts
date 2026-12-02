@@ -99,6 +99,42 @@ async function withAccess(options: { supplier?: (url: string, init: RequestInit)
 }
 const post = (base: string, path: string, key: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
   client(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': key, ...headers }, body: JSON.stringify(body) })
+
+test('prazo Argon encerra espera por cabeçalhos ou corpo, sem retry e registra 504', async () => {
+  const names=['SIXTYSIX_ARGON_TIMEOUT_MS','SIXTYSIX_KEEPALIVE_MS']
+  const saved=names.map(name=>process.env[name])
+  process.env.SIXTYSIX_ARGON_TIMEOUT_MS='100'
+  process.env.SIXTYSIX_KEEPALIVE_MS='10'
+  try {
+    for(const stream of [false,true]) for(const phase of ['headers','body','retry']) {
+      await withAccess({supplier:async(_url,init)=>{
+        const signal=init.signal!
+        if(phase==='retry')return Response.json({error:{type:'overloaded_error'}},{status:503,headers:{'retry-after':'1'}})
+        if(phase==='headers')return await new Promise<Response>((_resolve,reject)=>{
+          if(signal.aborted)return reject(new Error('aborted'))
+          signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true})
+        })
+        return new Response(new ReadableStream({start(controller){
+          const abort=()=>controller.error(new Error('aborted'))
+          if(signal.aborted)return abort()
+          signal.addEventListener('abort',abort,{once:true})
+        }}),{headers:{'Content-Type':'text/event-stream'}})
+      }},async(base,usage,calls)=>{
+        const response=await post(base,'/v1/messages','sk-sx-cliente',{model:'argon-4',stream,messages:[{role:'user',content:'oi'}]})
+        const text=await response.text()
+        assert.equal(response.status,stream?200:504)
+        assert.match(text,/demorou demais/)
+        if(stream)assert.match(text,/event: error/)
+        assert.equal(calls.length,1)
+        // O consumo é registrado após res.end; aguarda o finally do handler.
+        for(let i=0;i<30&&!usage.length;i++)await new Promise(resolve=>setTimeout(resolve,10))
+        assert.equal(usage[0]?.status_code,504)
+      })
+    }
+  } finally {
+    names.forEach((name,i)=>{if(saved[i]===undefined)delete process.env[name];else process.env[name]=saved[i]})
+  }
+})
 const sse = () => new Response(new ReadableStream({
   start(controller) {
     controller.enqueue(encode('event: message_start\ndata: {"type":"message_start","message":{"model":"anthropic/claude-opus-5-5","usage":{"input_tokens":20,"output_tokens":1}}}\n\n'))

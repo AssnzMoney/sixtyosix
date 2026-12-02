@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 import { PRO_BASE_MODELS, withPlanModels } from '../server/model-aliases.js'
 import { anthropicStreamToMessage, contextOverflow, contextOverflowBody, endpointKind, estimateInputTokens, recordUsage, rememberUnsupported, supplierBetas, supplierErrorBody, supplierRequestBody, supplierUrl, thinkingSignatureError, encryptedSearchError, unsupportedFix, UsageTap, withoutThinkingHistory, withoutEncryptedSearch, unsupportedContentError, basicContentOnly, blockTypes } from '../server/supplier.js'
 import { CREATE_PATH, ITEM_PATH, createVideo, isVideoRoute, monthStart, monthlyLimit, openVideoId, videoItem, videoRequestProblem, videoWeight, videosUsed } from '../server/videos.js'
@@ -181,6 +182,12 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
   req.once('aborted',()=>controller.abort());res.once('close',()=>{if(!res.writableEnded)controller.abort()})
   let status=502,tap:UsageTap|null=null
   const kind=endpointKind(call.path)
+  // Prazo total inclui cabeçalhos, leitura do corpo e retries. Não confundir com cancelamento do cliente.
+  const configuredTimeout=Number(process.env.SIXTYSIX_ARGON_TIMEOUT_MS)
+  const timeoutMs=Number.isFinite(configuredTimeout)&&configuredTimeout>0?configuredTimeout:180000
+  let timedOut=false
+  const deadlineTimer=kind==='anthropic'&&/^(?:google\/)?gemini-4-argon$/i.test(route.upstream)
+    ?setTimeout(()=>{timedOut=true;controller.abort()},timeoutMs):undefined
   /*
    * Sinal de vida nos streams do formato OpenAI (/v1/chat/completions e /v1/responses). O modelo pode pensar mais de
    * 30 s antes do primeiro pedaço da resposta, e ferramentas como OmniRoute e Hermes desistem com 30 s sem nenhum byte
@@ -247,6 +254,7 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     const deadline=Date.now()+waitLimit
     let pause=1500,waited=false
     for(let attempt=0;;attempt++){
+      controller.signal.throwIfAborted()
       const key=keys[(firstKey+attempt)%keys.length]
       let response=await fetch(supplierUrl(provider.url,call.path,call.params.size?`?${call.params}`:''),{method:'POST',headers:{...headers,'x-api-key':key,Authorization:`Bearer ${key}`,...(beta?{'anthropic-beta':beta}:{})},body:outgoing(payloadBody),redirect:'manual',signal:controller.signal})
       // A conversão pode revelar um erro de pool dentro de HTTP 200: classificar antes do retry.
@@ -258,7 +266,7 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
       const wait=lap?Math.min(10000,Number.isFinite(hinted)&&hinted>0?hinted*1000:pause)*(0.75+Math.random()*0.5):0
       if(Date.now()+wait>deadline){limitStats('failed');return response}
       await response.body?.cancel().catch(()=>undefined)
-      if(wait){waited=true;await new Promise(resolve=>setTimeout(resolve,wait));pause=Math.min(pause*2,10000)}
+      if(wait){waited=true;await delay(wait,undefined,{signal:controller.signal});pause=Math.min(pause*2,10000)}
     }
   }
   try{
@@ -365,14 +373,21 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     stopPing()
     res.end()
   }catch(error){
+    if(timedOut){
+      status=504
+      const payload=supplierErrorBody(kind,504)
+      if(res.headersSent)return streamError(payload)
+      throw new AccessError(504,payload.error.message)
+    }
     // Falha de rede depois que o stream abriu: fecha com um erro legível em vez de cortar a conexão.
     if(!controller.signal.aborted&&!(error instanceof AccessError))status=502
     if(res.headersSent&&call.payload.stream===true&&!res.destroyed&&!res.writableEnded){console.error('Falha no repasse com o stream aberto',provider.name,error);return streamError({error:{message:unavailable,type:'api_error',code:null}})}
     throw error
   }finally{
+    clearTimeout(deadlineTimer)
     stopPing()
     // Saúde do fornecedor para o alerta. Chamada que o próprio cliente cancelou não conta como falha.
-    if(!controller.signal.aborted)providerAlert.record(provider.name,status)
+    if(timedOut||!controller.signal.aborted)providerAlert.record(provider.name,status)
     // Contar tokens (/v1/messages/count_tokens) não é uso do modelo: não entra no consumo.
     // Cliente desistiu antes de qualquer resposta (Esc, conexão caiu): grava 499, não o 502 inicial, para não
     // parecer queda do fornecedor no admin.
