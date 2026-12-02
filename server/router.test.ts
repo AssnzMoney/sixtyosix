@@ -102,7 +102,7 @@ const post = (base: string, path: string, key: string, body: Record<string, unkn
 const sse = () => new Response(new ReadableStream({
   start(controller) {
     controller.enqueue(encode('event: message_start\ndata: {"type":"message_start","message":{"model":"anthropic/claude-opus-5-5","usage":{"input_tokens":20,"output_tokens":1}}}\n\n'))
-    controller.enqueue(encode('event: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":8}}\n\n'))
+    controller.enqueue(encode('event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":8}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'))
     controller.close()
   },
 }), { headers: { 'Content-Type': 'text/event-stream', 'set-cookie': 'fornecedor=1' } })
@@ -227,6 +227,64 @@ test('erro dentro de SSE HTTP 200 conta como falha e não repete ferramentas', a
     assert.equal(calls.length, 1)
     assert.equal(usage[0].status_code, 504)
   })
+})
+
+test('stream interrompido sinaliza erro, registra falha e não repete ferramentas', async () => {
+  const wire = 'event: message_start\ndata: {"type":"message_start","message":{"type":"message","content":[],"usage":{"input_tokens":2,"output_tokens":0}}}\n\n'
+    + 'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n'
+    + 'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Vou conferir."}}\n\n'
+  await withAccess({ supplier: () => new Response(wire, { headers: { 'Content-Type': 'text/event-stream' } }) }, async (base, usage, calls) => {
+    const response = await post(base, '/v1/messages', 'sk-sx-cliente', { model: 'claude-opus-5-5', stream: true, messages: [{ role: 'user', content: 'Confira' }] })
+    const text = await response.text()
+    assert.match(text, /Vou conferir/)
+    assert.match(text, /event: error/)
+    assert.ok(!text.includes('"type":"message_stop"'))
+    assert.equal(calls.length, 1)
+    assert.equal(usage[0].status_code, 504)
+  })
+})
+
+test('Claude mantém ping após primeiro evento e sinaliza falha de leitura sem retry', async () => {
+  const saved = process.env.SIXTYSIX_KEEPALIVE_MS
+  process.env.SIXTYSIX_KEEPALIVE_MS = '20'
+  const errors = console.error
+  console.error = () => {}
+  const start = 'event: message_start\ndata: {"type":"message_start","message":{"type":"message","content":[]}}\n\n'
+  try {
+    for (const broken of [false, true]) {
+      const supplier = () => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encode(start))
+          setTimeout(() => {
+            if (broken) controller.error(new Error('synthetic network failure'))
+            else {
+              controller.enqueue(encode('event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'))
+              controller.close()
+            }
+          }, 160)
+        },
+      }), { headers: { 'Content-Type': 'text/event-stream' } })
+      await withAccess({ supplier }, async (base, usage, calls) => {
+        const response = await post(base, '/v1/messages', 'sk-sx-cliente', { model: 'claude-opus-5-5', stream: true, messages: [{ role: 'user', content: 'Confira' }] })
+        const text = await response.text()
+        assert.ok(text.indexOf(': ping') > text.indexOf('event: message_start'))
+        assert.equal(calls.length, 1)
+        if (broken) {
+          assert.match(text, /event: error/)
+          assert.doesNotMatch(text, /synthetic network failure|event: message_stop/)
+          assert.equal(usage[0].status_code, 502)
+        } else {
+          assert.match(text, /event: message_stop/)
+          assert.doesNotMatch(text, /event: error/)
+          assert.equal(usage[0].status_code, 200)
+        }
+      })
+    }
+  } finally {
+    console.error = errors
+    if (saved === undefined) delete process.env.SIXTYSIX_KEEPALIVE_MS
+    else process.env.SIXTYSIX_KEEPALIVE_MS = saved
+  }
 })
 
 test('limite do fornecedor (429): tenta a outra key na hora e o cliente nem vê o erro', async () => {

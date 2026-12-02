@@ -6,6 +6,31 @@ const event = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`
 const start = event({ type: 'message_start', message: { type: 'message', content: [], stop_reason: null } })
 const finish = event({ type: 'message_delta', delta: { stop_reason: 'tool_use' } }) + event({ type: 'message_stop' })
 
+test('repasse ao vivo sinaliza EOF sem message_stop, inclusive stream vazio', () => {
+  for (const wire of ['', start, start + event({ type: 'message_delta', delta: { stop_reason: 'end_turn' } })]) {
+    const tap = new UsageTap({ stream: true, alias: 'test', supplierId: 'test', kind: 'anthropic', dropInjectedUsage: false })
+    const out = tap.push(new TextEncoder().encode(wire)) + tap.end()
+    assert.equal(tap.failure, 'stream encerrado sem message_stop')
+    assert.match(out, /event: error/)
+    assert.ok(!out.includes('"type":"message_stop"'))
+  }
+})
+
+test('repasse aceita message_stop fragmentado e não duplica erro do fornecedor', () => {
+  const wire = (start + finish).replace(/\n/g, '\r\n').trimEnd()
+  const tap = new UsageTap({ stream: true, alias: 'test', supplierId: 'test', kind: 'anthropic', dropInjectedUsage: false })
+  let out = ''
+  for (const byte of new TextEncoder().encode(wire)) out += tap.push(new Uint8Array([byte]))
+  out += tap.end()
+  assert.equal(tap.failure, null)
+  assert.ok(!out.includes('event: error'))
+  assert.match(out, /"type":"message_stop"/)
+  const failed = new UsageTap({ stream: true, alias: 'test', supplierId: 'test', kind: 'anthropic', dropInjectedUsage: false })
+  const error = failed.push(new TextEncoder().encode(event({ type: 'error', error: { type: 'api_error', message: 'interno' } }))) + failed.end()
+  assert.equal((error.match(/"type":"error"/g) ?? []).length, 1)
+  assert.ok(failed.failure)
+})
+
 test('fallback de JSON com ferramentas limita o formato à resposta final e preserva o protocolo nativo', () => {
   const model = 'regression-json-native-tools'
   const schema = { type: 'object', properties: { ok: { type: 'boolean' } } }

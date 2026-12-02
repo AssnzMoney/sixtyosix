@@ -541,6 +541,7 @@ function drop(obj: Obj, keys: string[]) { for (const key of keys) delete obj[key
 export class UsageTap {
   readonly usage: Usage = { input: 0, output: 0 }
   private buffer = ''
+  private messageStopped = false
   private readonly decoder = new TextDecoder()
   private readonly opts: { stream: boolean; alias: string; supplierId: string; dropInjectedUsage: boolean; kind: Endpoint; estimatedInput: number }
   /** Um ID nosso por resposta: o mesmo em todos os eventos do stream. */
@@ -571,7 +572,14 @@ export class UsageTap {
     this.buffer += this.decoder.decode()
     const rest = this.buffer
     this.buffer = ''
-    if (this.opts.stream) return rest.trim() ? this.event(rest.replace(/\n+$/, '')) : ''
+    if (this.opts.stream) {
+      const out = rest.trim() ? this.event(rest.replace(/\r\n/g, '\n').replace(/\n+$/, '')) : ''
+      if (this.opts.kind === 'anthropic' && !this.messageStopped && !this.failure) {
+        this.failure = 'stream encerrado sem message_stop'
+        return out + `event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'api_error', message: STREAM_ERROR } })}\n\n`
+      }
+      return out
+    }
     let obj: unknown
     try { obj = JSON.parse(rest) } catch {
       // Texto solto (página de erro, aviso do fornecedor) num endpoint que só fala JSON: não vai ao cliente, vira o 504 nosso.
@@ -604,6 +612,7 @@ export class UsageTap {
     }
     collectUsage(obj, this.usage)
     if (isObj(obj)) {
+      if (this.opts.kind === 'anthropic' && obj.type === 'message_stop') this.messageStopped = true
       if (obj.type === 'error' || isObj(obj.error)) this.failure = JSON.stringify(obj.error ?? obj).slice(0, 500)
       if (this.opts.dropInjectedUsage && Array.isArray(obj.choices) && !obj.choices.length && obj.usage) return ''
       this.clean(obj)

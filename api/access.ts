@@ -185,9 +185,9 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
    * Sinal de vida nos streams do formato OpenAI (/v1/chat/completions e /v1/responses). O modelo pode pensar mais de
    * 30 s antes do primeiro pedaço da resposta, e ferramentas como OmniRoute e Hermes desistem com 30 s sem nenhum byte
    * (499 no log). Sem resposta do fornecedor em alguns segundos, o stream já abre com 200 e recebe um comentário SSE
-   * (": ping") a cada intervalo; os clientes ignoram comentários. Para no primeiro pedaço de verdade. Erro do fornecedor
-   * depois disso vai dentro do stream, no formato do endpoint. O /v1/messages (Claude Code) fica como era: ele espera
-   * bastante e usa o status do erro (ex.: conversa grande demais, para resumir).
+   * (": ping") a cada intervalo; os clientes ignoram comentários. Continua durante o stream. Erro do fornecedor
+   * depois disso vai dentro do stream, no formato do endpoint. Para Claude não-Gemini, o ping começa só depois
+   * do primeiro evento: preserva os erros HTTP anteriores à abertura (ex.: contexto grande demais).
    */
   // Sinal de vida em streams SSE: para OpenAI (/v1/chat/completions e /v1/responses) e também para Gemini/Argon em
   // /v1/messages (onde o Claude Desktop e o OpenBot desistem se passar ~25-30s sem receber nenhum byte).
@@ -195,6 +195,10 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
   const keepAliveMs=Number(process.env.SIXTYSIX_KEEPALIVE_MS)||5000
   let firstPing:ReturnType<typeof setTimeout>|undefined,pinger:ReturnType<typeof setInterval>|undefined
   const stopPing=()=>{clearTimeout(firstPing);clearInterval(pinger);firstPing=pinger=undefined}
+  const startStreamPing=()=>{
+    stopPing()
+    if(call.payload.stream===true)pinger=setInterval(ping,keepAliveMs)
+  }
   const ping=()=>{
     if(res.writableEnded||res.destroyed)return stopPing()
     if(!res.headersSent){res.statusCode=200;res.setHeader('content-type','text/event-stream; charset=utf-8');if(req.headers.origin)res.setHeader('access-control-allow-origin','*')}
@@ -336,7 +340,15 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     if(!res.headersSent)res.setHeader('content-type',stream?'text/event-stream; charset=utf-8':type.includes('json')?'application/json; charset=utf-8':type||'application/octet-stream')
     const estimatedInput=estimateInputTokens(sent)
     tap=new UsageTap({stream,alias:route.alias,supplierId:route.upstream,dropInjectedUsage:injectedUsage,kind,estimatedInput})
-    const write=async(text:string)=>{if(!text)return;stopPing();if(!res.write(text))await new Promise(resolve=>{res.once('drain',resolve);res.once('close',resolve)})}
+    let streamStarted=false
+    const write=async(text:string)=>{
+      if(!text)return
+      if(!streamStarted){streamStarted=true;if(stream)startStreamPing();else stopPing()}
+      if(!res.write(text))await new Promise<void>(resolve=>{
+        const done=()=>{res.off('drain',done);res.off('close',done);resolve()}
+        res.once('drain',done);res.once('close',done)
+      })
+    }
     if(response.body){const reader=response.body.getReader();for(;;){const {done,value}=await reader.read();if(done)break;await write(tap.push(value))}}
     const rest=tap.end()
     // HTTP 200 não significa sucesso quando o fornecedor envia um evento SSE de erro.
@@ -354,7 +366,8 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     res.end()
   }catch(error){
     // Falha de rede depois que o stream abriu: fecha com um erro legível em vez de cortar a conexão.
-    if(res.headersSent&&keepAlive&&!res.destroyed&&!res.writableEnded){console.error('Falha no repasse com o stream aberto',provider.name,error);return streamError({error:{message:unavailable,type:'api_error',code:null}})}
+    if(!controller.signal.aborted&&!(error instanceof AccessError))status=502
+    if(res.headersSent&&call.payload.stream===true&&!res.destroyed&&!res.writableEnded){console.error('Falha no repasse com o stream aberto',provider.name,error);return streamError({error:{message:unavailable,type:'api_error',code:null}})}
     throw error
   }finally{
     stopPing()
