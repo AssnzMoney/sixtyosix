@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { supplierRequestBody } from './supplier.ts'
 
-test('Argon Messages preserva ferramentas, permissões e histórico ao orientar protocolo nativo', () => {
+test('Argon Messages preserva ferramentas, permissões e histórico sem injetar orientação de protocolo', () => {
   const payload = {
     model: 'argon-4', system: 'Modo planejamento: peça confirmação antes de editar.',
     tools: [{ name: 'Read', input_schema: { type: 'object' } }],
@@ -15,11 +15,10 @@ test('Argon Messages preserva ferramentas, permissões e histórico ao orientar 
     assert.deepEqual(sent.tools, payload.tools)
     assert.deepEqual(sent.tool_choice, payload.tool_choice)
     assert.deepEqual(sent.messages, payload.messages)
-    assert.ok(sent.system.startsWith(payload.system))
-    assert.match(sent.system, /mecanismo nativo/)
-    assert.match(sent.system, /confirmações pendentes/)
-    assert.match(sent.system, /Exemplos de código.*texto, não execução/)
-    assert.match(sent.system, /Respostas finais.*não precisam chamar ferramentas/)
+    assert.equal(sent.system, payload.system)
+    const withoutSystem = { ...payload, system: undefined }
+    const bare = JSON.parse(supplierRequestBody(withoutSystem, '/v1/messages', upstream).body)
+    assert.equal(bare.system, undefined)
   }
   assert.equal(JSON.stringify(payload), original)
 })
