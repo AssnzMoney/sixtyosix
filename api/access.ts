@@ -285,7 +285,7 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
         console.error('Provedor recusou um resultado de pesquisa selado do histórico; tentando com as pesquisas em texto',provider.name,route.upstream)
         sent=rebuild();response=await send(sent);status=response.status;continue
       }
-      if(attempt<6&&!basicOnly&&unsupportedContentError(text)){
+      if(kind==='anthropic'&&attempt<6&&!basicOnly&&unsupportedContentError(text)){
         basicOnly=true
         console.error('Provedor recusou um tipo de bloco do histórico; tentando com ele em texto',provider.name,route.upstream,basicContentOnly(sent).converted.join(',')||'(nenhum tipo fora do básico)')
         sent=rebuild();response=await send(sent);status=response.status;continue
@@ -339,6 +339,8 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     const write=async(text:string)=>{if(!text)return;stopPing();if(!res.write(text))await new Promise(resolve=>{res.once('drain',resolve);res.once('close',resolve)})}
     if(response.body){const reader=response.body.getReader();for(;;){const {done,value}=await reader.read();if(done)break;await write(tap.push(value))}}
     const rest=tap.end()
+    // HTTP 200 não significa sucesso quando o fornecedor envia um evento SSE de erro.
+    if(tap.failure)status=504
     // "200 OK" só com um erro dentro (ex.: o fornecedor desistiu por demora): vira 504 nosso, com mensagem clara.
     // Sem stream nada foi escrito ainda, então dá para trocar o status.
     if(tap.failure&&!res.headersSent){

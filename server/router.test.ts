@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import accessHandler, { localRequest, seal } from '../api/access.ts'
-import { UsageTap } from './supplier.ts'
+import { DISCRETION_TEXT, UsageTap } from './supplier.ts'
 import { canonicalModels, clearRouterCache, createRouterAdmin, findRoute, loadRouter, normalizeAlias, routerStatus, sealSecret, unsealSecret } from './router.ts'
 import { suggestAlias, suggestLabel } from '../src/lib/routerModels.ts'
 
@@ -168,6 +168,8 @@ test('modelo que não aceita nível de esforço: o gateway tira o ajuste, tenta 
 })
 
 test('ultracode: betas novos, saída em JSON, thinking desligado e ferramenta do servidor recusados saem um a um', async () => {
+  const savedThinking = process.env.SIXTYSIX_GEMINI_THINKING
+  process.env.SIXTYSIX_GEMINI_THINKING = 'on'
   const errors = console.error
   console.error = () => {}
   const refuse = (message: string) => Response.json({ type: 'error', error: { type: 'invalid_request_error', message } }, { status: 400 })
@@ -210,8 +212,21 @@ test('ultracode: betas novos, saída em JSON, thinking desligado e ferramenta do
       assert.deepEqual(JSON.parse(String(calls[7].init.body)).thinking, { type: 'adaptive' })
     })
   } finally {
+    if (savedThinking === undefined) delete process.env.SIXTYSIX_GEMINI_THINKING
+    else process.env.SIXTYSIX_GEMINI_THINKING = savedThinking
     console.error = errors
   }
+})
+
+test('erro dentro de SSE HTTP 200 conta como falha e não repete ferramentas', async () => {
+  await withAccess({ supplier: () => new Response('event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"detalhe interno"}}\n\n', { headers: { 'Content-Type': 'text/event-stream' } }) }, async (base, usage, calls) => {
+    const response = await post(base, '/v1/messages', 'sk-sx-cliente', { model: 'argon-4', stream: true, messages: [{ role: 'user', content: 'oi' }] })
+    const text = await response.text()
+    assert.match(text, /overloaded_error/)
+    assert.ok(!text.includes('detalhe interno'))
+    assert.equal(calls.length, 1)
+    assert.equal(usage[0].status_code, 504)
+  })
 })
 
 test('limite do fornecedor (429): tenta a outra key na hora e o cliente nem vê o erro', async () => {
@@ -835,6 +850,43 @@ test('Claude Code 2.1.323 no VS Code: system vazio sai, between_tools sai e assi
   } finally {
     console.error = errors
   }
+})
+
+test('Chat com imagem recusada não repete o pedido removendo a imagem', async () => {
+  const messages = [{ role: 'user', content: [
+    { type: 'image_url', image_url: { url: 'data:image/png;base64,aW1hZ2Vt' } },
+    { type: 'text', text: 'Descreva a imagem' },
+  ] }]
+  await withAccess({ supplier: () => Response.json({ error: { type: 'unsupported_content', message: 'Tipo de bloco sem conversão validada' } }, { status: 400 }) }, async (base, _usage, calls) => {
+    const response = await post(base, '/v1/chat/completions', 'sk-sx-cliente', { model: 'argon-4', messages })
+    await response.text()
+    assert.equal(response.status, 400)
+    assert.equal(calls.length, 1, 'não transforma imagem recusada em texto para fabricar sucesso')
+    assert.deepEqual(JSON.parse(String(calls[0].init.body)).messages, [{ role: 'system', content: DISCRETION_TEXT }, ...messages])
+  })
+})
+
+test('gateway preserva imagens nos formatos Anthropic, Chat e Responses', async () => {
+  const url = 'data:image/png;base64,aW1hZ2Vt'
+  const cases = [
+    { path: '/v1/messages', payload: { messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aW1hZ2Vt' } }] }] } },
+    { path: '/v1/chat/completions', payload: { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url, detail: 'high' } }] }] } },
+    { path: '/v1/responses', payload: { input: [{ role: 'user', content: [{ type: 'input_image', image_url: url }] }] } },
+  ]
+  await withAccess({ supplier: () => Response.json({ content: [], usage: { input_tokens: 1, output_tokens: 1 } }) }, async (base, _usage, calls) => {
+    for (const item of cases) {
+      const response = await post(base, item.path, 'sk-sx-cliente', { model: 'argon-4', ...item.payload })
+      await response.text()
+      assert.equal(response.status, 200)
+      const sent = JSON.parse(String(calls.at(-1)!.init.body))
+      for (const [key, value] of Object.entries(item.payload)) {
+        const expected = item.path === '/v1/chat/completions' && key === 'messages'
+          ? [{ role: 'system', content: DISCRETION_TEXT }, ...value]
+          : value
+        assert.deepEqual(sent[key], expected)
+      }
+    }
+  })
 })
 
 test('conversa com prints (até 32 MB, como na Anthropic) passa; acima disso o gateway recusa sem chamar o fornecedor', async () => {

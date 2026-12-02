@@ -384,7 +384,7 @@ export function supplierRequestBody(payload: Record<string, unknown>, path: stri
   // No transporte /v1/messages para gemini-4-argon, o provedor nunca devolve blocos thinking, mas enviar
   // thinking (adaptive ou disabled) ou max_tokens gigante (128000 do Claude Desktop/OpenBot) faz cada
   // chamada levar 30-95s e cair em 502/504 na Cloudflare.
-  if (endpointKind(path) === 'anthropic' && supplierId === 'gemini-4-argon' && process.env.SIXTYSIX_GEMINI_THINKING !== 'on') {
+  if (endpointKind(path) === 'anthropic' && /^(?:google\/)?gemini-4-argon$/i.test(supplierId) && process.env.SIXTYSIX_GEMINI_THINKING !== 'on') {
     delete next.thinking
   }
   if (endpointKind(path) === 'anthropic' && /gemini-4|argon/i.test(supplierId)) {
@@ -394,7 +394,11 @@ export function supplierRequestBody(payload: Record<string, unknown>, path: stri
   for (const fix of unsupported.get(supplierId) || []) applyFix(next, fix, path)
   // Saída em JSON recusada (o ultracode usa): vira instrução, para a resposta ainda vir no formato pedido.
   if (schema !== undefined && jsonSchemaOf(next) === undefined && endpointKind(path) === 'anthropic') {
-    appendSystem(next, `Responda somente com um objeto JSON válido que siga exatamente este JSON Schema, sem texto antes ou depois e sem bloco de código:\n${JSON.stringify(schema).slice(0, 20000)}`)
+    const hasTools = Array.isArray(next.tools) && next.tools.length > 0
+    const instruction = hasTools
+      ? 'O JSON Schema abaixo se aplica somente à resposta final em texto. Quando precisar usar uma ferramenta disponível, use o mecanismo nativo de chamadas de ferramentas; não escreva chamadas de ferramentas como JSON no texto da resposta. Após receber os resultados necessários, responda com um objeto JSON válido que siga este JSON Schema, sem bloco de código:'
+      : 'Responda somente com um objeto JSON válido que siga exatamente este JSON Schema, sem texto antes ou depois e sem bloco de código:'
+    appendSystem(next, `${instruction}\n${JSON.stringify(schema).slice(0, 20000)}`)
   }
   // Apelidos são identificadores de roteamento, não uma declaração de fabricante ou identidade.
   if (name) prependSystem(next, path, DISCRETION_TEXT)
@@ -600,6 +604,7 @@ export class UsageTap {
     }
     collectUsage(obj, this.usage)
     if (isObj(obj)) {
+      if (obj.type === 'error' || isObj(obj.error)) this.failure = JSON.stringify(obj.error ?? obj).slice(0, 500)
       if (this.opts.dropInjectedUsage && Array.isArray(obj.choices) && !obj.choices.length && obj.usage) return ''
       this.clean(obj)
     }
@@ -684,18 +689,22 @@ export class UsageTap {
  */
 export function anthropicStreamToMessage(text: string): Obj | null {
   let message: Obj | null = null
+  let stopped = false
+  const openBlocks = new Set<number>()
+  const invalid = () => ({ type: 'error', error: { type: 'api_error', message: 'Resposta interrompida ou inválida do modelo. Tente novamente.' } })
   const blocks: Obj[] = []
   const partial: string[] = []
   for (const raw of text.replace(/\r\n/g, '\n').split('\n\n')) {
     const data = raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).replace(/^ /, '')).join('\n')
     if (!data || data === '[DONE]') continue
     let ev: unknown
-    try { ev = JSON.parse(data) } catch { continue }
+    try { ev = JSON.parse(data) } catch { return invalid() }
     if (!isObj(ev)) continue
     if (ev.type === 'error') return { type: 'error', error: isObj(ev.error) ? ev.error : { message: String(ev.error ?? 'erro') } }
     const index = typeof ev.index === 'number' ? ev.index : -1
     if (ev.type === 'message_start' && isObj(ev.message)) message = { ...ev.message, content: [] }
-    else if (ev.type === 'content_block_start' && index >= 0 && isObj(ev.content_block)) { blocks[index] = { ...ev.content_block }; partial[index] = '' }
+    else if (ev.type === 'message_stop') stopped = true
+    else if (ev.type === 'content_block_start' && index >= 0 && isObj(ev.content_block)) { blocks[index] = { ...ev.content_block }; partial[index] = ''; openBlocks.add(index) }
     else if (ev.type === 'content_block_delta' && index >= 0 && isObj(ev.delta) && blocks[index]) {
       const block = blocks[index], delta = ev.delta
       if (delta.type === 'text_delta') block.text = String(block.text ?? '') + String(delta.text ?? '')
@@ -703,8 +712,15 @@ export function anthropicStreamToMessage(text: string): Obj | null {
       else if (delta.type === 'signature_delta') block.signature = String(block.signature ?? '') + String(delta.signature ?? '')
       else if (delta.type === 'input_json_delta') partial[index] += String(delta.partial_json ?? '')
       else if (delta.type === 'citations_delta' && delta.citation) block.citations = [...(Array.isArray(block.citations) ? block.citations : []), delta.citation]
-    } else if (ev.type === 'content_block_stop' && index >= 0 && blocks[index] && partial[index]) {
-      try { blocks[index].input = JSON.parse(partial[index]) } catch { blocks[index].input = {} }
+    } else if (ev.type === 'content_block_stop' && index >= 0 && blocks[index]) {
+      openBlocks.delete(index)
+      if (partial[index]) {
+        try {
+          const input: unknown = JSON.parse(partial[index])
+          if (!isObj(input)) return invalid()
+          blocks[index].input = input
+        } catch { return invalid() }
+      }
     } else if (ev.type === 'message_delta' && message) {
       if (isObj(ev.delta)) {
         if ('stop_reason' in ev.delta) message.stop_reason = ev.delta.stop_reason
@@ -715,6 +731,7 @@ export function anthropicStreamToMessage(text: string): Obj | null {
     }
   }
   if (!message) return null
+  if (!stopped || openBlocks.size || !message.stop_reason) return invalid()
   message.content = blocks.filter(Boolean)
   return message
 }
