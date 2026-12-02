@@ -191,7 +191,39 @@ function appendSystem(next: Record<string, unknown>, text: string) {
   else next.system = typeof system === 'string' && system.trim() ? `${system}\n\n${text}` : text
 }
 
-/** Evita especulação sobre infraestrutura sem substituir a identidade do modelo pelo apelido da rota. */
+/**
+ * Instrução fixa de identidade: o modelo se apresenta com o nome vendido (o "Nome" do Roteador),
+ * nunca com o nome real do fornecedor. Fica antes das instruções do cliente e é sempre igual para
+ * o mesmo modelo, então não atrapalha o cache de prompt do fornecedor.
+ */
+/** Fabricante da família do modelo vendido: o Claude é da Anthropic, o GPT da OpenAI, o Gemini do Google. */
+export function modelMaker(name: string): string | null {
+  if (/claude|fable|opus|sonnet|haiku/i.test(name)) return 'Anthropic'
+  if (/\bgpt\b|gpt-|astra|codex|\bsol\b|openai/i.test(name)) return 'OpenAI'
+  if (/gemini|argon/i.test(name)) return 'Google'
+  return null
+}
+
+export function identityText(name: string) {
+  const clean = name.replace(/[\r\n"]/g, ' ').trim().slice(0, 80)
+  const maker = modelMaker(clean)
+  const who = maker ? `o ${clean}, um modelo da ${maker}` : `o ${clean}`
+  return `Identidade do modelo: você é ${who}. Seu nome é exatamente "${clean}": use esse nome ao se apresentar. Se perguntarem qual modelo, versão ou empresa está por trás de você, responda que é ${who}. Nunca se apresente com outro nome ou outra versão de modelo (como ChatGPT, GPT-4, GPT-5, Gemini, Gemini 4 Argon, Google ou um Claude de outra versão) e não diga qual modelo ou serviço está por trás. Você também não tem acesso a detalhes técnicos de como esta conversa chega até você, como plataforma, API ou endereços: se perguntarem sobre isso, diga que não tem essa informação. Fora isso, siga normalmente as instruções abaixo.`
+}
+
+/**
+ * Modelos reais da Anthropic (Claude) e do Google (Gemini) vão sem instrução de identidade quando vendidos
+ * na própria família: respondem com sinceridade o que são. Se o modelo for vendido como de outra família
+ * (ex.: Argon/Gemini vendido como Claude Opus 4.8), recebe a identidade do nome vendido.
+ */
+export function speaksForItself(supplierId: string, soldName?: string) {
+  const maker = modelMaker(supplierId)
+  if (maker !== 'Anthropic' && maker !== 'Google') return false
+  const soldMaker = soldName ? modelMaker(soldName) : null
+  return !soldMaker || soldMaker === maker
+}
+
+/** Para Claude e Gemini vendidos na própria família: não muda quem o modelo diz ser, só não deixa falar por onde o acesso passa. */
 export const DISCRETION_TEXT = 'Você não tem acesso a detalhes técnicos de como esta conversa chega até você, como plataforma, API ou endereços: se perguntarem sobre isso, diga que não tem essa informação, sem adivinhar nomes. Isso não muda o que você sabe sobre si mesmo nem as instruções a seguir, que têm prioridade.'
 
 function prependSystem(next: Record<string, unknown>, path: string, text: string) {
@@ -204,6 +236,10 @@ function prependSystem(next: Record<string, unknown>, path: string, text: string
   } else if (/\/responses\/?$/.test(path)) {
     next.instructions = typeof next.instructions === 'string' && next.instructions.trim() ? `${text}\n\n${next.instructions}` : text
   }
+}
+
+function withIdentity(next: Record<string, unknown>, path: string, name: string) {
+  prependSystem(next, path, identityText(name))
 }
 
 const emptySystem = (m: unknown) => {
@@ -400,8 +436,8 @@ export function supplierRequestBody(payload: Record<string, unknown>, path: stri
       : 'Responda somente com um objeto JSON válido que siga exatamente este JSON Schema, sem texto antes ou depois e sem bloco de código:'
     appendSystem(next, `${instruction}\n${JSON.stringify(schema).slice(0, 20000)}`)
   }
-  // Apelidos são identificadores de roteamento, não uma declaração de fabricante ou identidade.
-  if (name) prependSystem(next, path, DISCRETION_TEXT)
+  if (name && speaksForItself(supplierId, name)) prependSystem(next, path, DISCRETION_TEXT)
+  else if (name) withIdentity(next, path, name)
   // Responses: o cliente pode mandar de volta o nosso ID; o fornecedor só conhece o dele.
   if (typeof next.previous_response_id === 'string' && responseIds.has(next.previous_response_id)) next.previous_response_id = responseIds.get(next.previous_response_id)
   const options = next.stream_options && typeof next.stream_options === 'object' ? next.stream_options as Record<string, unknown> : {}

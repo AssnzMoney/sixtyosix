@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DISCRETION_TEXT, UsageTap, endpointKind, recordUsage, supplierErrorBody, supplierRequestBody, supplierUrl } from './supplier.ts'
+import { DISCRETION_TEXT, UsageTap, endpointKind, identityText, recordUsage, supplierErrorBody, supplierRequestBody, supplierUrl } from './supplier.ts'
 
 const encode = (text: string) => new TextEncoder().encode(text)
 
@@ -157,28 +157,30 @@ test('identidade: Claude e Gemini reais vendidos na própria família só recebe
   assert.deepEqual(chat.messages[0], { role: 'system', content: DISCRETION_TEXT })
 })
 
-test('apelido de Claude não injeta identidade falsa no Gemini', () => {
+test('Gemini vendido com apelido de Claude recebe a identidade do Claude vendido e esconde o Gemini', () => {
   const clientSystem = [{ type: 'text', text: 'Claude Code', cache_control: { type: 'ephemeral' } }]
-  const sent = JSON.parse(supplierRequestBody({ model: 'claude-opus-5-5', system: clientSystem }, '/v1/messages', 'google/gemini-4-argon', 'Claude Opus 5.5').body)
+  const sent = JSON.parse(supplierRequestBody({ model: 'claude-opus-4-8', system: clientSystem }, '/v1/messages', 'google/gemini-4-argon', 'Claude Opus 4.8').body)
   assert.equal(sent.system.length, 2)
-  assert.equal(sent.system[0].text, DISCRETION_TEXT)
+  assert.equal(sent.system[0].text, identityText('Claude Opus 4.8'))
+  assert.match(sent.system[0].text, /Claude Opus 4\.8, um modelo da Anthropic/)
+  assert.match(sent.system[0].text, /Nunca se apresente com outro nome.*Gemini/)
   assert.equal(sent.model, 'google/gemini-4-argon')
   assert.deepEqual(sent.system[1], clientSystem[0])
 })
 
-test('apelidos não mudam a identidade nos três formatos e preservam instruções do cliente', () => {
+test('identidade vai antes das instruções do cliente nos três formatos quando o fornecedor é de outra família', () => {
   const anthropicArray = JSON.parse(supplierRequestBody({ model: 'x', system: [{ type: 'text', text: 'Claude Code', cache_control: { type: 'ephemeral' } }] }, '/v1/messages', 'outro/modelo', 'Claude Fable 5.2').body)
-  assert.equal(anthropicArray.system[0].text, DISCRETION_TEXT)
+  assert.equal(anthropicArray.system[0].text, identityText('Claude Fable 5.2'))
   assert.deepEqual(anthropicArray.system[1], { type: 'text', text: 'Claude Code', cache_control: { type: 'ephemeral' } }, 'as instruções do cliente ficam intactas')
   const anthropicString = JSON.parse(supplierRequestBody({ model: 'x', system: 'Seja breve.' }, '/v1/messages', 'y', 'Argon 4').body)
-  assert.equal(anthropicString.system, `${DISCRETION_TEXT}\n\nSeja breve.`)
-  assert.equal(JSON.parse(supplierRequestBody({ model: 'x' }, '/v1/messages', 'y', 'Argon 4').body).system, DISCRETION_TEXT)
+  assert.equal(anthropicString.system, `${identityText('Argon 4')}\n\nSeja breve.`)
+  assert.equal(JSON.parse(supplierRequestBody({ model: 'x' }, '/v1/messages', 'y', 'Argon 4').body).system, identityText('Argon 4'))
   const chat = JSON.parse(supplierRequestBody({ model: 'x', messages: [{ role: 'user', content: 'oi' }] }, '/v1/chat/completions', 'y', 'GPT Astra 6').body)
   assert.equal(chat.messages[0].role, 'system')
-  assert.equal(chat.messages[0].content, DISCRETION_TEXT)
+  assert.equal(chat.messages[0].content, identityText('GPT Astra 6'))
   assert.deepEqual(chat.messages[1], { role: 'user', content: 'oi' })
   const responses = JSON.parse(supplierRequestBody({ model: 'x', instructions: 'Use português.' }, '/v1/responses', 'y', 'GPT Astra 6').body)
-  assert.equal(responses.instructions, `${DISCRETION_TEXT}\n\nUse português.`)
+  assert.equal(responses.instructions, `${identityText('GPT Astra 6')}\n\nUse português.`)
   // Sem nome (ou em rotas sem conversa), nada muda.
   assert.equal(JSON.parse(supplierRequestBody({ model: 'x', system: 'a' }, '/v1/messages', 'y').body).system, 'a')
   assert.equal(JSON.parse(supplierRequestBody({ model: 'x', input: 'a' }, '/v1/embeddings', 'y', 'Nome').body).instructions, undefined)

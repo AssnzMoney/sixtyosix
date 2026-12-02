@@ -169,7 +169,7 @@ function limitStats(kind:'recovered'|'failed'|'other'){
 /** Chama o provedor do Roteador com a key mestra, repassa a resposta e grava o consumo do cliente. */
 async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:SupplierCall){
   const {route}=call,{provider}=route
-  // Nome de exibição da rota; não substitui a identidade do modelo de origem.
+  // O modelo se apresenta com o nome vendido (Nome do Roteador; sem nome, o apelido), nunca o real.
   const name=route.label||route.alias
   const {body,injectedUsage}=supplierRequestBody(call.payload,call.path,route.upstream,name)
   const headers:Record<string,string>={'content-type':'application/json'}
