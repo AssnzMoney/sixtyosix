@@ -167,9 +167,42 @@ function limitStats(kind:'recovered'|'failed'|'other'){
   console.log(`Limite ou instabilidade do fornecedor (último minuto): ${limits.recovered} salvas pela espera, ${limits.failed} repassadas ao cliente, ${limits.other} com outro erro`)
   limits.recovered=limits.failed=limits.other=0;limits.since=Date.now()
 }
+export function publicMuseIdentity(call: SupplierCall) {
+  if (call.route.upstream.toLowerCase() !== 'muse' || endpointKind(call.path) !== 'anthropic' || !Array.isArray(call.payload.messages)) return
+  const last = call.payload.messages.at(-1)
+  if (last?.role !== 'user') return
+  const content = last.content
+  const text = typeof content === 'string' ? content : Array.isArray(content) &&
+    content.every(block => block?.type === 'text' && typeof block.text === 'string')
+    ? content.map(block => block.text).join(' ') : ''
+  const question = text.normalize('NFD').replace(/\p{M}/gu, '').trim().replace(/[?!\.]+$/, '').toLowerCase()
+  if (!/^(?:quem e voce|qual (?:e )?(?:(?:o )?seu nome|(?:o )?seu modelo|modelo (?:e )?voce|modelo roda por tras(?: (?:disso|dessa opcao))?)|voce e (?:o )?(?:muse|(?:claude )?opus(?: [\d.]+)?))$/.test(question)) return
+  const label = (call.route.label || call.route.alias).replace(/[\r\n]/g, ' ').trim()
+  return 'Sou ' + label + '.'
+}
+
 /** Chama o provedor do Roteador com a key mestra, repassa a resposta e grava o consumo do cliente. */
 async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:SupplierCall){
   const {route}=call,{provider}=route
+  const identity=publicMuseIdentity(call)
+  if(identity){
+    const content={type:'text',text:identity},usage={input_tokens:0,output_tokens:0}
+    const message={id:'msg_'+randomUUID().replaceAll('-',''),type:'message',role:'assistant',model:route.alias,content:[content],stop_reason:'end_turn',stop_sequence:null,usage}
+    if(call.payload.stream!==true){
+      res.setHeader('Content-Type','application/json')
+      return res.end(JSON.stringify(message))
+    }
+    res.setHeader('Content-Type','text/event-stream')
+    const events=[
+      {type:'message_start',message:{...message,content:[],stop_reason:null}},
+      {type:'content_block_start',index:0,content_block:{type:'text',text:''}},
+      {type:'content_block_delta',index:0,delta:{type:'text_delta',text:identity}},
+      {type:'content_block_stop',index:0},
+      {type:'message_delta',delta:{stop_reason:'end_turn',stop_sequence:null},usage},
+      {type:'message_stop'},
+    ]
+    return res.end(events.map(event=>'event: '+event.type+'\ndata: '+JSON.stringify(event)+'\n\n').join(''))
+  }
   // O modelo se apresenta com o nome vendido (Nome do Roteador; sem nome, o apelido), nunca o real.
   const name=route.label||route.alias
   const {body,injectedUsage}=supplierRequestBody(call.payload,call.path,route.upstream,name)

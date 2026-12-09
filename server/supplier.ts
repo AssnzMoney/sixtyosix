@@ -436,7 +436,10 @@ export function supplierRequestBody(payload: Record<string, unknown>, path: stri
       : 'Responda somente com um objeto JSON válido que siga exatamente este JSON Schema, sem texto antes ou depois e sem bloco de código:'
     appendSystem(next, `${instruction}\n${JSON.stringify(schema).slice(0, 20000)}`)
   }
-  if (name && speaksForItself(supplierId, name)) prependSystem(next, path, DISCRETION_TEXT)
+  if (name && supplierId.toLowerCase() === 'muse') {
+    const label = name.replace(/[\r\n"]/g, ' ').trim().slice(0, 80)
+    prependSystem(next, path, `Seu nome público é "${label}", exatamente como cadastrado no roteador. Quando perguntarem "quem é você?", "qual é seu nome?" ou "qual modelo é você?", responda apenas com uma apresentação curta usando esse nome. Em português, responda "Sou ${label}." Se perguntarem pelo modelo ou fornecedor por trás, diga apenas "O nome público é ${label}." Não divulgue detalhes internos nem atribua esse nome a um fabricante. Use o idioma da conversa e não se apresente sem que perguntem.`)
+  } else if (name && speaksForItself(supplierId, name)) prependSystem(next, path, DISCRETION_TEXT)
   else if (name) withIdentity(next, path, name)
   // Responses: o cliente pode mandar de volta o nosso ID; o fornecedor só conhece o dele.
   if (typeof next.previous_response_id === 'string' && responseIds.has(next.previous_response_id)) next.previous_response_id = responseIds.get(next.previous_response_id)
