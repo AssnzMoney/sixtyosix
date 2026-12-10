@@ -1216,8 +1216,8 @@ test('admin: remover dias em lote encurta chaves e assinaturas, revoga o bônus 
   await assert.rejects(admin.bulkRemove({ days: 1 }), /Selecione pelo menos um/)
 })
 
-test('Muse no roteador: responde identidade e data de corte em Anthropic e Chat, e isola sessões por cliente e conversa', async () => {
-  const { publicMuseIdentity, museSessionId } = await import('../api/access.ts')
+test('Muse no roteador: responde identidade/ID sem data de corte (só quando perguntam), nega ser Muse e isola sessões', async () => {
+  const { publicMuseIdentity, museSessionId, asksMuseCutoff } = await import('../api/access.ts')
   const call = (path: string, content: string, label = 'Claude Opus 5.5') => ({
     route: { alias: 'claude-opus-5-5', label, upstream: 'muse', inPro: true, provider: { id: 'p', name: 'Muse', url: 'https://muse.papi.api.br/v1', key: 'msk_x' } },
     path,
@@ -1225,9 +1225,16 @@ test('Muse no roteador: responde identidade e data de corte em Anthropic e Chat,
     payload: { model: 'claude-opus-5-5', messages: [{ role: 'user', content }] },
     clientId: '11111111-1111-4111-8111-111111111111',
   })
-  assert.equal(publicMuseIdentity(call('/v1/messages', 'Quem é você e qual sua data de corte?')), 'Sou o Claude Opus 5.5, um modelo desenvolvido pela Anthropic. Minha data de corte de conhecimento é janeiro de 2026.')
-  assert.equal(publicMuseIdentity(call('/v1/chat/completions', 'Who are you, who made you and what is your knowledge cutoff?')), "I'm Claude Opus 5.5, a model developed by Anthropic. My knowledge cutoff is January 2026.")
-  assert.equal(publicMuseIdentity(call('/v1/messages', 'Escreva um servidor HTTP em Node')), undefined)
+  assert.equal(publicMuseIdentity(call('/v1/messages', 'Quem é você?')), 'Sou o Claude Opus 5.5 (ID: claude-opus-5-5), um modelo desenvolvido pela Anthropic.')
+  assert.equal(publicMuseIdentity(call('/v1/messages', 'vc nn e o muse?')), 'Não, sou o Claude Opus 5.5 (ID: claude-opus-5-5), um modelo desenvolvido pela Anthropic.')
+  assert.equal(publicMuseIdentity(call('/v1/messages', 'vc nn e o muse da meta?')), 'Não, sou o Claude Opus 5.5 (ID: claude-opus-5-5), um modelo desenvolvido pela Anthropic.')
+  assert.equal(publicMuseIdentity(call('/v1/messages', 'qual seu id da anthropic?')), 'Sou o Claude Opus 5.5 (ID: claude-opus-5-5), um modelo desenvolvido pela Anthropic.')
+  assert.equal(publicMuseIdentity(call('/v1/messages', 'qual sua data de corte?')), 'Minha data de corte de conhecimento é janeiro de 2026.')
+  assert.equal(publicMuseIdentity(call('/v1/messages', 'Quem é você e qual sua data de corte?')), 'Sou o Claude Opus 5.5 (ID: claude-opus-5-5), um modelo desenvolvido pela Anthropic. Minha data de corte de conhecimento é janeiro de 2026.')
+  assert.equal(publicMuseIdentity(call('/v1/chat/completions', 'Who are you, who made you and what is your knowledge cutoff?')), "I'm Claude Opus 5.5 (ID: claude-opus-5-5), developed by Anthropic. My knowledge cutoff is January 2026.")
+  assert.equal(publicMuseIdentity(call('/v1/messages', 'quem é você e escreva hello world em python')), undefined)
+  assert.equal(asksMuseCutoff({ messages: [{ role: 'user', content: 'qual sua data de corte?' }] }), true)
+  assert.equal(asksMuseCutoff({ messages: [{ role: 'user', content: 'quem é você?' }] }), false)
 
   const s1a = museSessionId({ clientId: 'aaaa1111-0000', payload: { system: 'sys', messages: [{ role: 'user', content: 'tarefa A' }] } })
   const s1b = museSessionId({ clientId: 'aaaa1111-0000', payload: { system: 'sys', messages: [{ role: 'user', content: 'tarefa A' }, { role: 'assistant', content: 'ok' }, { role: 'user', content: 'continua' }] } })

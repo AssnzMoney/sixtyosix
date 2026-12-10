@@ -186,23 +186,38 @@ const textOf = (content: unknown) =>
       ? (content as Array<{ text: string }>).map((b) => b.text).join(' ')
       : ''
 
+const CUTOFF_RE = /\b(?:data\s+de\s+corte|corte\s+de\s+conhecimento|knowledge\s+cutoff|cutoff\s+date|ate\s+quando\s+(?:vc|voce)\s+(?:sabe|foi\s+treinad)|treinad[oa]\s+ate)\b/
+const TASK_VERB_RE = /\b(?:escreva|crie|faca|explique|gere|analise|corrija|liste|resuma|traduza|calcule|write|create|explain|build|fix|list|summarize|translate|calculate|code|codigo|script|funcao|function|hello\s+world)\b/
+
+export function asksMuseCutoff(payload: Record<string, unknown>): boolean {
+  if (!Array.isArray(payload.messages)) return false
+  const last = payload.messages.at(-1) as Record<string, unknown> | undefined
+  if (last?.role !== 'user') return false
+  const q = textOf(last.content).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  return CUTOFF_RE.test(q)
+}
+
 export function publicMuseIdentity(call: SupplierCall) {
   const kind = endpointKind(call.path)
   if (call.route.upstream.toLowerCase() !== 'muse' || (kind !== 'anthropic' && kind !== 'chat') || !Array.isArray(call.payload.messages)) return
   const last = call.payload.messages.at(-1) as Record<string, unknown> | undefined
   if (last?.role !== 'user') return
   const raw = textOf(last.content)
-  if (!raw || raw.length > 180) return
+  if (!raw || raw.length > 180 || /```|https?:\/\//.test(raw)) return
   const question = raw.normalize('NFD').replace(/\p{M}/gu, '').trim().replace(/[?!.,;:]+$/g, '').toLowerCase()
-  const ptClause = `(?:quem (?:e|eh) voce|qual (?:e )?(?:o )?seu (?:nome|modelo)|qual modelo (?:e )?voce|qual modelo roda por tras(?: (?:disso|dessa opcao))?|quem (?:te )?(?:criou|fez|desenvolveu)|qual (?:e )?(?:a )?sua data de corte(?: de conhecimento)?|voce (?:e|eh) (?:o |a )?(?:muse|sexta[- ]feira|(?:claude )?(?:opus|sonnet|haiku)(?: [\\d.]+)?|gpt[\\w .-]*|gemini[\\w .-]*|argon[\\w .-]*))`
-  const enClause = `(?:who are you|what(?:'s| is) your (?:name|model|knowledge cutoff(?: date)?|cutoff(?: date)?)|which model are you|who (?:created|made|built|developed) you|are you (?:muse|claude[\\w .-]*|gpt[\\w .-]*|gemini[\\w .-]*|argon[\\w .-]*))`
-  const ptAsk = new RegExp(`^(?:(?:oi|ola|ei)[,\\s]+)?${ptClause}(?:\\s*(?:,|\\be\\b)\\s*${ptClause})*$`)
-  const enAsk = new RegExp(`^(?:(?:hi|hello|hey)[,\\s]+)?${enClause}(?:\\s*(?:,|\\band\\b|,\\s*and)\\s*${enClause})*$`)
-  const isPt = ptAsk.test(question)
-  const isEn = !isPt && enAsk.test(question)
-  if (!isPt && !isEn) return
+  if (TASK_VERB_RE.test(question)) return
+  const asksIdentity = /\b(?:quem\s+(?:e|eh)\s+(?:vc|voce)|who\s+are\s+you|(?:o\s+)?seu\s+nome|your\s+name|se\s+apresente|introduce\s+yourself)\b/.test(question)
+  const asksModel = /\b(?:qual\s+(?:e\s+|eh\s+)?(?:o\s+)?(?:seu\s+)?modelo|qual\s+modelo\s+(?:vc|voce)\s+(?:e|eh|usa|roda)|what(?:'s|\s+is)\s+your\s+model|which\s+model\s+are\s+you|modelo\s+roda\s+por\s+tras)\b/.test(question)
+  const asksId = /\b(?:qual\s+(?:e\s+|eh\s+)?(?:o\s+)?(?:seu\s+)?id(?:\s+(?:oficial|de\s+modelo|da\s+anthropic|da\s+openai|do\s+google|na\s+api))?|what(?:'s|\s+is)\s+your\s+(?:model\s+)?id|anthropic\s+id|model\s+id)\b/.test(question)
+  const asksMaker = /\b(?:quem\s+(?:te\s+)?(?:criou|fez|desenvolveu|treinou)|qual\s+empresa|who\s+(?:created|made|built|developed|trained)\s+you|which\s+company)\b/.test(question)
+  const asksCutoff = CUTOFF_RE.test(question)
+  const challengesMuse = /\b(?:(?:vc|voce)\s+(?:(?:n|nn|nao)\s+)?(?:e|eh)\s+(?:o\s+|a\s+)?(?:muse|sexta[- ]?feira|meta|llama|claude|gpt|gemini|argon)|(?:e|eh)\s+(?:o\s+|a\s+)?muse(?:\s+da\s+meta)?|are\s+you\s+(?:muse|meta|claude|gpt|gemini|argon)|(?:vc|voce)\s+(?:e|eh)\s+(?:claude|gpt|gemini|argon)\s+mesmo|ou\s+(?:e|eh)\s+(?:o\s+)?muse)\b/.test(question)
+  if (!asksIdentity && !asksModel && !asksId && !asksMaker && !asksCutoff && !challengesMuse) return
+  const english = /\b(?:who|what(?:'s|\s+is)?|which|created|made|built|developed|trained|knowledge|cutoff|are\s+you|your)\b/.test(question)
   const label = (call.route.label || call.route.alias).replace(/[\r\n]/g, ' ').trim()
-  return museIdentityReply(label, isEn)
+  const denyMuse = challengesMuse && /\b(?:muse|sexta|meta|llama)\b/.test(question)
+  const cutoffOnly = asksCutoff && !asksIdentity && !asksModel && !asksId && !asksMaker && !challengesMuse
+  return museIdentityReply(label, { alias: call.route.alias, english, includeCutoff: asksCutoff, denyMuse, cutoffOnly })
 }
 
 /** Chama o provedor do Roteador com a key mestra, repassa a resposta e grava o consumo do cliente. */
@@ -243,7 +258,8 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
   }
   // O modelo se apresenta com o nome vendido (Nome do Roteador; sem nome, o apelido), nunca o real.
   const name=route.label||route.alias
-  const {body,injectedUsage}=supplierRequestBody(call.payload,call.path,route.upstream,name)
+  const includeCutoff=route.upstream.toLowerCase()==='muse'&&asksMuseCutoff(call.payload)
+  const {body,injectedUsage}=supplierRequestBody(call.payload,call.path,route.upstream,name,route.alias)
   const headers:Record<string,string>={'content-type':'application/json'}
   for(const key of ['accept','anthropic-version','openai-beta']){const value=single(req.headers[key]);if(value)headers[key]=value}
   // Provedor com várias keys (uma por linha no admin): cada chamada começa numa key diferente.
@@ -356,7 +372,7 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     let searchAsText=false
     // Bloco que o fornecedor não sabe traduzir (unsupported_content): o histórico fica só com os blocos básicos.
     let basicOnly=false
-    const rebuild=()=>{let body=supplierRequestBody(call.payload,call.path,route.upstream,name).body;if(thinking)body=withoutThinkingHistory(body,thinking===2);if(searchAsText)body=withoutEncryptedSearch(body);if(basicOnly)body=basicContentOnly(body).body;return body}
+    const rebuild=()=>{let body=supplierRequestBody(call.payload,call.path,route.upstream,name,route.alias).body;if(thinking)body=withoutThinkingHistory(body,thinking===2);if(searchAsText)body=withoutEncryptedSearch(body);if(basicOnly)body=basicContentOnly(body).body;return body}
     for(let attempt=0;status===400;attempt++){
       const text=await response.text().catch(()=>'')
       if(attempt<6&&thinking<2&&thinkingSignatureError(text)){
@@ -419,7 +435,7 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     const stream=type.includes('text/event-stream')
     if(!res.headersSent)res.setHeader('content-type',stream?'text/event-stream; charset=utf-8':type.includes('json')?'application/json; charset=utf-8':type||'application/octet-stream')
     const estimatedInput=estimateInputTokens(sent)
-    tap=new UsageTap({stream,alias:route.alias,supplierId:route.upstream,soldName:name,dropInjectedUsage:injectedUsage,kind,estimatedInput})
+    tap=new UsageTap({stream,alias:route.alias,supplierId:route.upstream,soldName:name,includeCutoff,dropInjectedUsage:injectedUsage,kind,estimatedInput})
     let streamStarted=false
     const write=async(text:string)=>{
       if(!text)return
