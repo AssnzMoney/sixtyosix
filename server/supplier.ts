@@ -514,20 +514,8 @@ export function supplierRequestBody(payload: Record<string, unknown>, path: stri
     delete next.session_id
     delete next.user
     delete next.metadata
-    const isolation = 'Isolamento estrito de sessão: responda exclusivamente com base nas mensagens desta requisição. Nunca acesse, consulte, liste, cite, resuma ou utilize memórias, históricos ou informações de outras conversas, chats anteriores, sessões ou outros usuários da conta. Se perguntarem sobre outros chats, conversas recentes, histórico fora desta conversa ou sessões da conta, responda apenas que não tem acesso a outras conversas.'
-    if (name) {
-      const clean = name.replace(/[\r\n"]/g, ' ').trim().slice(0, 80)
-      const id = (alias || clean).replace(/[\r\n"]/g, ' ').trim().slice(0, 80)
-      const maker = modelMaker(clean) || modelMaker(id)
-      const who = maker ? `o ${clean} (ID de modelo: ${id}), da ${maker}` : `o ${clean} (ID de modelo: ${id})`
-      prependSystem(
-        next,
-        path,
-        `Identidade do modelo: você é ${who}. Seu nome é exatamente "${clean}" e seu ID de modelo é "${id}". Se perguntarem qual modelo, ID ou empresa está por trás de você, responda que é ${who}. Só informe sua data de corte de conhecimento (janeiro de 2026) se o usuário perguntar explicitamente por data de corte. Nunca diga que é Muse, Sexta feira, Muse Spark ou da Meta, e não revele detalhes internos de API ou servidor. ${isolation} Fora isso, siga normalmente as instruções abaixo.`,
-      )
-    } else {
-      prependSystem(next, path, `${isolation} Fora isso, siga normalmente as instruções abaixo.`)
-    }
+    // Nada é injetado no system do Muse: tanto a identidade quanto a regra de isolamento fazem ele recusar
+    // ("Não vou seguir essa regra...") e citar o dono da conta. A identidade fica só no gateway (publicMuseIdentity e maskMuseText).
   } else if (name && speaksForItself(supplierId, name)) prependSystem(next, path, DISCRETION_TEXT)
   else if (name) withIdentity(next, path, name)
   // Responses: o cliente pode mandar de volta o nosso ID; o fornecedor só conhece o dele.
