@@ -1216,3 +1216,26 @@ test('admin: remover dias em lote encurta chaves e assinaturas, revoga o bônus 
   await assert.rejects(admin.bulkRemove({ days: 1 }), /Selecione pelo menos um/)
 })
 
+test('Muse no roteador: responde identidade e data de corte em Anthropic e Chat, e isola sessões por cliente e conversa', async () => {
+  const { publicMuseIdentity, museSessionId } = await import('../api/access.ts')
+  const call = (path: string, content: string, label = 'Claude Opus 5.5') => ({
+    route: { alias: 'claude-opus-5-5', label, upstream: 'muse', inPro: true, provider: { id: 'p', name: 'Muse', url: 'https://muse.papi.api.br/v1', key: 'msk_x' } },
+    path,
+    params: new URLSearchParams(),
+    payload: { model: 'claude-opus-5-5', messages: [{ role: 'user', content }] },
+    clientId: '11111111-1111-4111-8111-111111111111',
+  })
+  assert.equal(publicMuseIdentity(call('/v1/messages', 'Quem é você e qual sua data de corte?')), 'Sou o Claude Opus 5.5, um modelo desenvolvido pela Anthropic. Minha data de corte de conhecimento é janeiro de 2026.')
+  assert.equal(publicMuseIdentity(call('/v1/chat/completions', 'Who are you, who made you and what is your knowledge cutoff?')), "I'm Claude Opus 5.5, a model developed by Anthropic. My knowledge cutoff is January 2026.")
+  assert.equal(publicMuseIdentity(call('/v1/messages', 'Escreva um servidor HTTP em Node')), undefined)
+
+  const s1a = museSessionId({ clientId: 'aaaa1111-0000', payload: { system: 'sys', messages: [{ role: 'user', content: 'tarefa A' }] } })
+  const s1b = museSessionId({ clientId: 'aaaa1111-0000', payload: { system: 'sys', messages: [{ role: 'user', content: 'tarefa A' }, { role: 'assistant', content: 'ok' }, { role: 'user', content: 'continua' }] } })
+  const s2 = museSessionId({ clientId: 'aaaa1111-0000', payload: { system: 'sys', messages: [{ role: 'user', content: 'tarefa B' }] } })
+  const sOtherClient = museSessionId({ clientId: 'bbbb2222-0000', payload: { system: 'sys', messages: [{ role: 'user', content: 'tarefa A' }] } })
+  assert.equal(s1a, s1b, 'mesma conversa mantém a sessão incremental')
+  assert.notEqual(s1a, s2, 'conversas paralelas usam sessões separadas')
+  assert.notEqual(s1a, sOtherClient, 'clientes diferentes nunca compartilham sessão')
+  assert.match(s1a, /^[a-z0-9-]{1,64}$/)
+})
+

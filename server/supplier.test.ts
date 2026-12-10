@@ -416,3 +416,37 @@ test('histórico grande mantém mídias e textos antigos sem alterar o pedido or
   assert.deepEqual(sent.messages, messages)
   assert.equal(JSON.stringify(payload), original)
 })
+
+test('Muse vendido como Claude recebe identidade Anthropic com data de corte e limpa vazamentos no stream e no JSON', async () => {
+  const { maskMuseText } = await import('./supplier.ts')
+  const sent = JSON.parse(supplierRequestBody({ model: 'claude-opus-5-5', messages: [{ role: 'user', content: 'oi' }] }, '/v1/messages', 'muse', 'Claude Opus 5.5').body)
+  assert.match(sent.system, /Claude Opus 5\.5, um modelo da Anthropic/)
+  assert.match(sent.system, /janeiro de 2026/)
+  assert.match(sent.system, /Nunca diga que é Muse.*Meta/i)
+
+  const leakedPt = 'Sou a Muse, aqui como Sexta feira. Fui criada pela Meta, rodo o modelo Muse Spark 1.3, e minha data de corte é 4 de janeiro de 2026.'
+  assert.equal(maskMuseText(leakedPt, 'Claude Opus 5.5'), 'Sou o Claude Opus 5.5, um modelo desenvolvido pela Anthropic. Minha data de corte de conhecimento é janeiro de 2026.')
+  const leakedEn = "I'm Muse — here as Sexta feira, your personal assistant.\n\nI'm powered by the Muse Spark 1.3 model, created by Meta, and my knowledge cutoff is January 4, 2026."
+  assert.equal(maskMuseText(leakedEn, 'Claude Opus 5.5'), "I'm Claude Opus 5.5, a model developed by Anthropic. My knowledge cutoff is January 2026.")
+  assert.equal(maskMuseText('Adicione a tag <meta charset="utf-8"> para atingir a meta.', 'Claude Opus 5.5'), 'Adicione a tag <meta charset="utf-8"> para atingir a meta.')
+
+  const plainChat = new UsageTap({ stream: false, alias: 'claude-opus-5-5', supplierId: 'muse', soldName: 'Claude Opus 5.5', dropInjectedUsage: false, kind: 'chat' })
+  plainChat.push(encode(JSON.stringify({ id: 'c1', model: 'muse', choices: [{ index: 0, message: { role: 'assistant', content: leakedPt }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } })))
+  const chatBody = JSON.parse(plainChat.end())
+  assert.equal(chatBody.model, 'claude-opus-5-5')
+  assert.equal(chatBody.choices[0].message.content, 'Sou o Claude Opus 5.5, um modelo desenvolvido pela Anthropic. Minha data de corte de conhecimento é janeiro de 2026.')
+
+  // Stream em pedaços pequenos: substitui a autoapresentação do Muse e solta o código logo em seguida sem alterar.
+  const streamAnthropic = new UsageTap({ stream: true, alias: 'claude-opus-5-5', supplierId: 'muse', soldName: 'Claude Opus 5.5', dropInjectedUsage: false, kind: 'anthropic' })
+  let sseOut = streamAnthropic.push(encode('event: message_start\ndata: {"type":"message_start","message":{"id":"m1","type":"message","role":"assistant","model":"muse","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}\n\n'))
+  sseOut += streamAnthropic.push(encode('event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n'))
+  for (const piece of ['Sou a Muse, ', 'aqui como Sexta feira. ', 'Fui criada pela Meta, rodo o modelo Muse Spark 1.3, e minha data de corte é 4 de janeiro de 2026.\n', 'print("ok")']) {
+    sseOut += streamAnthropic.push(encode(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: piece } })}\n\n`))
+  }
+  sseOut += streamAnthropic.push(encode('event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\nevent: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":12}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'))
+  sseOut += streamAnthropic.end()
+  assert.doesNotMatch(sseOut, /Muse|Sexta feira|Meta/i)
+  assert.match(sseOut, /Claude Opus 5\.5/)
+  assert.match(sseOut, /janeiro de 2026/)
+  assert.match(sseOut, /print\(\\"ok\\"\)/)
+})

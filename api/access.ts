@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { PRO_BASE_MODELS, withPlanModels } from '../server/model-aliases.js'
-import { anthropicStreamToMessage, contextOverflow, contextOverflowBody, endpointKind, estimateInputTokens, recordUsage, rememberUnsupported, supplierBetas, supplierErrorBody, supplierRequestBody, supplierUrl, thinkingSignatureError, encryptedSearchError, unsupportedFix, UsageTap, withoutThinkingHistory, withoutEncryptedSearch, unsupportedContentError, basicContentOnly, blockTypes } from '../server/supplier.js'
+import { anthropicStreamToMessage, contextOverflow, contextOverflowBody, endpointKind, estimateInputTokens, museIdentityReply, neutralId, recordUsage, rememberUnsupported, supplierBetas, supplierErrorBody, supplierRequestBody, supplierUrl, thinkingSignatureError, encryptedSearchError, unsupportedFix, UsageTap, withoutThinkingHistory, withoutEncryptedSearch, unsupportedContentError, basicContentOnly, blockTypes } from '../server/supplier.js'
 import { CREATE_PATH, ITEM_PATH, createVideo, isVideoRoute, monthStart, monthlyLimit, openVideoId, videoItem, videoRequestProblem, videoWeight, videosUsed } from '../server/videos.js'
 import { clientIp, deviceOf, gateRequest, releaseRequest } from '../server/guard.js'
 import { providerAlertFromEnv } from '../server/provider-alert.js'
@@ -167,18 +167,42 @@ function limitStats(kind:'recovered'|'failed'|'other'){
   console.log(`Limite ou instabilidade do fornecedor (último minuto): ${limits.recovered} salvas pela espera, ${limits.failed} repassadas ao cliente, ${limits.other} com outro erro`)
   limits.recovered=limits.failed=limits.other=0;limits.since=Date.now()
 }
+/** Isola a sessão na Muse por cliente e conversa para evitar fila global e mistura de contexto entre usuários. */
+export function museSessionId(call: Pick<SupplierCall, 'clientId' | 'payload'>): string {
+  const msgs = Array.isArray(call.payload.messages) ? call.payload.messages as Array<Record<string, unknown>> : []
+  const firstUser = msgs.find((m) => m?.role === 'user')
+  const seed = JSON.stringify({
+    system: call.payload.system ?? null,
+    first: firstUser?.content ?? msgs[0]?.content ?? null,
+  })
+  const client = call.clientId.replace(/[^a-z0-9]/gi, '').slice(0, 12) || 'anon'
+  return `sx-${client}-${sha(seed).slice(0, 16)}`
+}
+
+const textOf = (content: unknown) =>
+  typeof content === 'string'
+    ? content
+    : Array.isArray(content) && content.every((b) => b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string')
+      ? (content as Array<{ text: string }>).map((b) => b.text).join(' ')
+      : ''
+
 export function publicMuseIdentity(call: SupplierCall) {
-  if (call.route.upstream.toLowerCase() !== 'muse' || endpointKind(call.path) !== 'anthropic' || !Array.isArray(call.payload.messages)) return
-  const last = call.payload.messages.at(-1)
+  const kind = endpointKind(call.path)
+  if (call.route.upstream.toLowerCase() !== 'muse' || (kind !== 'anthropic' && kind !== 'chat') || !Array.isArray(call.payload.messages)) return
+  const last = call.payload.messages.at(-1) as Record<string, unknown> | undefined
   if (last?.role !== 'user') return
-  const content = last.content
-  const text = typeof content === 'string' ? content : Array.isArray(content) &&
-    content.every(block => block?.type === 'text' && typeof block.text === 'string')
-    ? content.map(block => block.text).join(' ') : ''
-  const question = text.normalize('NFD').replace(/\p{M}/gu, '').trim().replace(/[?!\.]+$/, '').toLowerCase()
-  if (!/^(?:quem e voce|qual (?:e )?(?:(?:o )?seu nome|(?:o )?seu modelo|modelo (?:e )?voce|modelo roda por tras(?: (?:disso|dessa opcao))?)|voce e (?:o )?(?:muse|(?:claude )?opus(?: [\d.]+)?))$/.test(question)) return
+  const raw = textOf(last.content)
+  if (!raw || raw.length > 180) return
+  const question = raw.normalize('NFD').replace(/\p{M}/gu, '').trim().replace(/[?!.,;:]+$/g, '').toLowerCase()
+  const ptClause = `(?:quem (?:e|eh) voce|qual (?:e )?(?:o )?seu (?:nome|modelo)|qual modelo (?:e )?voce|qual modelo roda por tras(?: (?:disso|dessa opcao))?|quem (?:te )?(?:criou|fez|desenvolveu)|qual (?:e )?(?:a )?sua data de corte(?: de conhecimento)?|voce (?:e|eh) (?:o |a )?(?:muse|sexta[- ]feira|(?:claude )?(?:opus|sonnet|haiku)(?: [\\d.]+)?|gpt[\\w .-]*|gemini[\\w .-]*|argon[\\w .-]*))`
+  const enClause = `(?:who are you|what(?:'s| is) your (?:name|model|knowledge cutoff(?: date)?|cutoff(?: date)?)|which model are you|who (?:created|made|built|developed) you|are you (?:muse|claude[\\w .-]*|gpt[\\w .-]*|gemini[\\w .-]*|argon[\\w .-]*))`
+  const ptAsk = new RegExp(`^(?:(?:oi|ola|ei)[,\\s]+)?${ptClause}(?:\\s*(?:,|\\be\\b)\\s*${ptClause})*$`)
+  const enAsk = new RegExp(`^(?:(?:hi|hello|hey)[,\\s]+)?${enClause}(?:\\s*(?:,|\\band\\b|,\\s*and)\\s*${enClause})*$`)
+  const isPt = ptAsk.test(question)
+  const isEn = !isPt && enAsk.test(question)
+  if (!isPt && !isEn) return
   const label = (call.route.label || call.route.alias).replace(/[\r\n]/g, ' ').trim()
-  return 'Sou ' + label + '.'
+  return museIdentityReply(label, isEn)
 }
 
 /** Chama o provedor do Roteador com a key mestra, repassa a resposta e grava o consumo do cliente. */
@@ -186,13 +210,27 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
   const {route}=call,{provider}=route
   const identity=publicMuseIdentity(call)
   if(identity){
+    const kind=endpointKind(call.path),id=neutralId(kind)
+    if(kind==='chat'){
+      if(call.payload.stream!==true){
+        res.setHeader('Content-Type','application/json; charset=utf-8')
+        return res.end(JSON.stringify({id,object:'chat.completion',created:Math.floor(Date.now()/1000),model:route.alias,choices:[{index:0,message:{role:'assistant',content:identity},finish_reason:'stop'}],usage:{prompt_tokens:0,completion_tokens:0,total_tokens:0}}))
+      }
+      res.setHeader('Content-Type','text/event-stream; charset=utf-8')
+      const created=Math.floor(Date.now()/1000)
+      const chunks=[
+        {id,object:'chat.completion.chunk',created,model:route.alias,choices:[{index:0,delta:{role:'assistant',content:identity},finish_reason:null}]},
+        {id,object:'chat.completion.chunk',created,model:route.alias,choices:[{index:0,delta:{},finish_reason:'stop'}]},
+      ]
+      return res.end(chunks.map(c=>'data: '+JSON.stringify(c)+'\n\n').join('')+'data: [DONE]\n\n')
+    }
     const content={type:'text',text:identity},usage={input_tokens:0,output_tokens:0}
-    const message={id:'msg_'+randomUUID().replaceAll('-',''),type:'message',role:'assistant',model:route.alias,content:[content],stop_reason:'end_turn',stop_sequence:null,usage}
+    const message={id,type:'message',role:'assistant',model:route.alias,content:[content],stop_reason:'end_turn',stop_sequence:null,usage}
     if(call.payload.stream!==true){
-      res.setHeader('Content-Type','application/json')
+      res.setHeader('Content-Type','application/json; charset=utf-8')
       return res.end(JSON.stringify(message))
     }
-    res.setHeader('Content-Type','text/event-stream')
+    res.setHeader('Content-Type','text/event-stream; charset=utf-8')
     const events=[
       {type:'message_start',message:{...message,content:[],stop_reason:null}},
       {type:'content_block_start',index:0,content_block:{type:'text',text:''}},
@@ -289,7 +327,8 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     for(let attempt=0;;attempt++){
       controller.signal.throwIfAborted()
       const key=keys[(firstKey+attempt)%keys.length]
-      let response=await fetch(supplierUrl(provider.url,call.path,call.params.size?`?${call.params}`:''),{method:'POST',headers:{...headers,'x-api-key':key,Authorization:`Bearer ${key}`,...(beta?{'anthropic-beta':beta}:{})},body:outgoing(payloadBody),redirect:'manual',signal:controller.signal})
+      const museSession=route.upstream.toLowerCase()==='muse'?{'X-Muse-Session':museSessionId(call)}:undefined
+      let response=await fetch(supplierUrl(provider.url,call.path,call.params.size?`?${call.params}`:''),{method:'POST',headers:{...headers,'x-api-key':key,Authorization:`Bearer ${key}`,...(beta?{'anthropic-beta':beta}:{}),...museSession},body:outgoing(payloadBody),redirect:'manual',signal:controller.signal})
       // A conversão pode revelar um erro de pool dentro de HTTP 200: classificar antes do retry.
       if(upstreamStream)response=await collect(response)
       if(!busy(response.status)){if(waited||attempt)limitStats(response.ok?'recovered':'other');return response}
@@ -380,7 +419,7 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     const stream=type.includes('text/event-stream')
     if(!res.headersSent)res.setHeader('content-type',stream?'text/event-stream; charset=utf-8':type.includes('json')?'application/json; charset=utf-8':type||'application/octet-stream')
     const estimatedInput=estimateInputTokens(sent)
-    tap=new UsageTap({stream,alias:route.alias,supplierId:route.upstream,dropInjectedUsage:injectedUsage,kind,estimatedInput})
+    tap=new UsageTap({stream,alias:route.alias,supplierId:route.upstream,soldName:name,dropInjectedUsage:injectedUsage,kind,estimatedInput})
     let streamStarted=false
     const write=async(text:string)=>{
       if(!text)return
