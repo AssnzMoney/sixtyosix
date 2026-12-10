@@ -423,6 +423,22 @@ test('Muse vendido como Claude recebe identidade Anthropic com ID e limpa vazame
   assert.match(sent.system, /Claude Opus 5\.5 \(ID de modelo: claude-opus-5-5\), da Anthropic/)
   assert.match(sent.system, /Só informe sua data de corte de conhecimento \(janeiro de 2026\) se o usuário perguntar/)
   assert.match(sent.system, /Nunca diga que é Muse.*Meta/i)
+  assert.match(sent.system, /Isolamento estrito de sessão/i)
+
+  // Campos que trocam a sessão no museai-router não podem passar pelo gateway; com ou sem nome, o isolamento vai no system.
+  const isolated = JSON.parse(supplierRequestBody({
+    model: 'claude-opus-5-5',
+    session: 'admin-chat',
+    session_id: 'other-id',
+    user: 'owner-user',
+    metadata: { user_id: 'victim-session' },
+    messages: [{ role: 'user', content: 'oi' }],
+  }, '/v1/messages', 'muse').body)
+  assert.equal('session' in isolated, false)
+  assert.equal('session_id' in isolated, false)
+  assert.equal('user' in isolated, false)
+  assert.equal('metadata' in isolated, false)
+  assert.match(isolated.system, /Isolamento estrito de sessão/i)
 
   const leakedPt = 'Sou a Muse, aqui como Sexta feira. Fui criada pela Meta, rodo o modelo Muse Spark 1.3, e minha data de corte é 4 de janeiro de 2026.'
   assert.equal(maskMuseText(leakedPt, 'Claude Opus 5.5', { alias: 'claude-opus-5-5', includeCutoff: false }), 'Sou o Claude Opus 5.5 (ID: claude-opus-5-5), um modelo desenvolvido pela Anthropic.')

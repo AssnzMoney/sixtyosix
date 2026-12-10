@@ -172,6 +172,7 @@ export function museSessionId(call: Pick<SupplierCall, 'clientId' | 'payload'>):
   const msgs = Array.isArray(call.payload.messages) ? call.payload.messages as Array<Record<string, unknown>> : []
   const firstUser = msgs.find((m) => m?.role === 'user')
   const seed = JSON.stringify({
+    clientId: call.clientId,
     system: call.payload.system ?? null,
     first: firstUser?.content ?? msgs[0]?.content ?? null,
   })
@@ -223,6 +224,12 @@ export function publicMuseIdentity(call: SupplierCall) {
 /** Chama o provedor do Roteador com a key mestra, repassa a resposta e grava o consumo do cliente. */
 async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:SupplierCall){
   const {route}=call,{provider}=route
+  const isMuse=route.upstream.toLowerCase()==='muse'
+  if(isMuse){
+    const kind=endpointKind(call.path)
+    if(kind==='responses')throw new AccessError(400,'Este modelo aceita apenas /v1/messages e /v1/chat/completions.')
+    if(kind!=='anthropic'&&kind!=='chat')throw new AccessError(404,'Endereço não disponível.')
+  }
   const identity=publicMuseIdentity(call)
   if(identity){
     const kind=endpointKind(call.path),id=neutralId(kind)
@@ -343,8 +350,10 @@ async function proxySupplier(req:IncomingMessage,res:ServerResponse,call:Supplie
     for(let attempt=0;;attempt++){
       controller.signal.throwIfAborted()
       const key=keys[(firstKey+attempt)%keys.length]
-      const museSession=route.upstream.toLowerCase()==='muse'?{'X-Muse-Session':museSessionId(call)}:undefined
-      let response=await fetch(supplierUrl(provider.url,call.path,call.params.size?`?${call.params}`:''),{method:'POST',headers:{...headers,'x-api-key':key,Authorization:`Bearer ${key}`,...(beta?{'anthropic-beta':beta}:{}),...museSession},body:outgoing(payloadBody),redirect:'manual',signal:controller.signal})
+      const museSession=isMuse?{'X-Muse-Session':museSessionId(call)}:undefined
+      const upstreamParams=new URLSearchParams(call.params)
+      if(isMuse)for(const k of [...upstreamParams.keys()])if(/^(?:session|session_id|user|user_id|history)$/i.test(k))upstreamParams.delete(k)
+      let response=await fetch(supplierUrl(provider.url,call.path,upstreamParams.size?`?${upstreamParams}`:''),{method:'POST',headers:{...headers,'x-api-key':key,Authorization:`Bearer ${key}`,...(beta?{'anthropic-beta':beta}:{}),...museSession},body:outgoing(payloadBody),redirect:'manual',signal:controller.signal})
       // A conversão pode revelar um erro de pool dentro de HTTP 200: classificar antes do retry.
       if(upstreamStream)response=await collect(response)
       if(!busy(response.status)){if(waited||attempt)limitStats(response.ok?'recovered':'other');return response}
@@ -574,6 +583,7 @@ export default async function handler(req:IncomingMessage & {body?:unknown},res:
       res.setHeader('Content-Type','application/json; charset=utf-8');res.end(req.method==='HEAD'?undefined:JSON.stringify(item.json));return
     }
     if(req.method==='POST'&&payload&&path.startsWith('/v1/')){
+      if(/^\/v1\/(?:chat\/?$|sessions?(?:\/|$)|history(?:\/|$)|memory(?:\/|$))/i.test(path))throw new AccessError(404,'Endereço não disponível.')
       // Contagem de tokens: o fornecedor não tem. O Claude app/Desktop chama antes de enviar e, com 404, mostrava
       // "Requisição inválida". Respondemos aqui com uma estimativa: não chega ao fornecedor nem vira consumo.
       if(/\/messages\/count_tokens\/?$/.test(path)){

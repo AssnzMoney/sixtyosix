@@ -256,6 +256,7 @@ export function maskMuseText(text: string, soldName: string, opts: { alias?: str
 
   let out = text
   out = out
+    .replace(/\b(?:Eu\s+)?sou\s+(?:a\s+)?Sexta[- ]?feira,\s*(?:a\s+)?Muse(?:,\s*da\s*Meta)?[^.\n]*\.?/gi, () => replacement)
     .replace(/\b(?:Sim|Sou\s+sim),\s*(?:sou\s+a\s+Muse\b)/gi, () => replacement)
     .replace(/\s*[,—–-]?\s*(?:aqui\s+(?:eu\s+)?(?:es)?t[oô]\s+como|here\s+as)\s+Sexta[- ]?feira\b/gi, '')
     .replace(/\bMuse\s+Spark(?:\s*[\d.]+)?\b/gi, clean)
@@ -508,16 +509,25 @@ export function supplierRequestBody(payload: Record<string, unknown>, path: stri
       : 'Responda somente com um objeto JSON válido que siga exatamente este JSON Schema, sem texto antes ou depois e sem bloco de código:'
     appendSystem(next, `${instruction}\n${JSON.stringify(schema).slice(0, 20000)}`)
   }
-  if (name && supplierId.toLowerCase() === 'muse') {
-    const clean = name.replace(/[\r\n"]/g, ' ').trim().slice(0, 80)
-    const id = (alias || clean).replace(/[\r\n"]/g, ' ').trim().slice(0, 80)
-    const maker = modelMaker(clean) || modelMaker(id)
-    const who = maker ? `o ${clean} (ID de modelo: ${id}), da ${maker}` : `o ${clean} (ID de modelo: ${id})`
-    prependSystem(
-      next,
-      path,
-      `Identidade do modelo: você é ${who}. Seu nome é exatamente "${clean}" e seu ID de modelo é "${id}". Se perguntarem qual modelo, ID ou empresa está por trás de você, responda que é ${who}. Só informe sua data de corte de conhecimento (janeiro de 2026) se o usuário perguntar explicitamente por data de corte. Nunca diga que é Muse, Sexta feira, Muse Spark ou da Meta, e não revele detalhes internos de API ou servidor. Fora isso, siga normalmente as instruções abaixo.`,
-    )
+  if (supplierId.toLowerCase() === 'muse') {
+    delete next.session
+    delete next.session_id
+    delete next.user
+    delete next.metadata
+    const isolation = 'Isolamento estrito de sessão: responda exclusivamente com base nas mensagens desta requisição. Nunca acesse, consulte, liste, cite, resuma ou utilize memórias, históricos ou informações de outras conversas, chats anteriores, sessões ou outros usuários da conta. Se perguntarem sobre outros chats, conversas recentes, histórico fora desta conversa ou sessões da conta, responda apenas que não tem acesso a outras conversas.'
+    if (name) {
+      const clean = name.replace(/[\r\n"]/g, ' ').trim().slice(0, 80)
+      const id = (alias || clean).replace(/[\r\n"]/g, ' ').trim().slice(0, 80)
+      const maker = modelMaker(clean) || modelMaker(id)
+      const who = maker ? `o ${clean} (ID de modelo: ${id}), da ${maker}` : `o ${clean} (ID de modelo: ${id})`
+      prependSystem(
+        next,
+        path,
+        `Identidade do modelo: você é ${who}. Seu nome é exatamente "${clean}" e seu ID de modelo é "${id}". Se perguntarem qual modelo, ID ou empresa está por trás de você, responda que é ${who}. Só informe sua data de corte de conhecimento (janeiro de 2026) se o usuário perguntar explicitamente por data de corte. Nunca diga que é Muse, Sexta feira, Muse Spark ou da Meta, e não revele detalhes internos de API ou servidor. ${isolation} Fora isso, siga normalmente as instruções abaixo.`,
+      )
+    } else {
+      prependSystem(next, path, `${isolation} Fora isso, siga normalmente as instruções abaixo.`)
+    }
   } else if (name && speaksForItself(supplierId, name)) prependSystem(next, path, DISCRETION_TEXT)
   else if (name) withIdentity(next, path, name)
   // Responses: o cliente pode mandar de volta o nosso ID; o fornecedor só conhece o dele.

@@ -1244,5 +1244,15 @@ test('Muse no roteador: responde identidade/ID sem data de corte (só quando per
   assert.notEqual(s1a, s2, 'conversas paralelas usam sessões separadas')
   assert.notEqual(s1a, sOtherClient, 'clientes diferentes nunca compartilham sessão')
   assert.match(s1a, /^[a-z0-9-]{1,64}$/)
+
+  await withAccess({
+    supplier: () => { throw new Error('rotas de sessão não podem chegar ao fornecedor') },
+  }, async (base, _usage, calls) => {
+    for (const blocked of ['/v1/chat', '/v1/session/new', '/v1/sessions', '/v1/sessions/outro', '/v1/history', '/v1/memory']) {
+      assert.equal((await post(base, blocked, 'sk-sx-cliente', { model: 'claude-opus-5-5', messages: [{ role: 'user', content: 'oi' }] })).status, 404, blocked)
+    }
+    assert.equal((await client(base + '/v1/sessions', { headers: { 'x-api-key': 'sk-sx-cliente' } })).status, 404)
+    assert.equal(calls.length, 0)
+  })
 })
 
